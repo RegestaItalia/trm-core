@@ -27,6 +27,9 @@ Legend
 * install: a package superpackage that TDEVC already has (or a package that already has none) is no longer written again, in generate devclass, import and rollback: on systems where the SAP package API sends a dialog (e.g. SAP_BASIS 700), an unchanged hierarchy no longer becomes a manual step. A rollback restores only the superpackages that changed
 * transport release: a tp internal error (02xx) in the tp test call before the export (TK 094, e.g. a transport directory file briefly in use) is retried up to 3 times while the request is still modifiable; if it persists, TransportReleaseTpError explains that tp or its environment failed, not the package content, and that it may need a check by SAP Basis
 + TransportReleaseTpError, getReleaseTpCheckReturnCode, isTpInternalReturnCode
+* trm-server/trm-rest upgrade: no TRM API is called while tp imports the new release. The import is followed in the standard tp status table (TPSTAT, RFC_READ_TABLE), the connection is reopened before the next import and after the last one, and the imports are written to the action log only then. Calls to the old function group during the import could leave a stale function library buffer (TFDIR/ENLFDIR) behind, and /ATRM/SAPLSERVER then failed to generate (e.g. SAP_BASIS 702: "Field ... is unknown", import return code 8). If TPSTAT can't be read, the TRM APIs follow the import as before
+! trm-server/trm-rest upgrade: after the import, the imported release is called (ping) before an import error is reported. When it can't be loaded (syntax/generation error), the error tells to reset the TFDIR/ENLFDIR buffers, regenerate the program and install again with overwrite. An authorization failure still asks for ZTRM_AUTH
++ TransportImportOptions (backendUpgrade) for Transport.import and Transport.importMultiple
 
 2026-11-09 v11.4.0
 -------------------
