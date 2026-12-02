@@ -284,6 +284,7 @@ describe('check-transports existing objects on update', () => {
         (SystemConnector.getSubpackages as jest.Mock).mockImplementation(async (devclass: string) =>
             devclass === 'ZROOT' ? [{ devclass: 'ZROOT_SUB' }] : []
         );
+        (SystemConnector.getDevclass as jest.Mock).mockReset();
     });
 
     afterEach(() => {
@@ -327,6 +328,36 @@ describe('check-transports existing objects on update', () => {
 
         test('without prompts it is refused', async () => {
             await expect(checkTransports.run(movedContext())).rejects.toThrow('Cannot overwrite objects moved outside pkg: confirm interactively, or install with the noExistingObjects check.');
+        });
+
+        test('an object left in an original SAP package that does not exist on the system is updated without asking', async () => {
+            const ctx = movedContext();
+            ctx.rawInput.contextData.noInquirer = false;
+            jest.spyOn(Logger, 'info').mockImplementation(() => undefined as never);
+            const prompt = jest.spyOn(Inquirer, 'prompt');
+            // tp imported it with the original package of the release, which the install never created
+            (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([{ ...moved, devclass: 'ZROOT' }]);
+            (SystemConnector.getSubpackages as jest.Mock).mockResolvedValue([]);
+            ctx.runtime.update.getDevclass = () => '$ROOT';
+            (SystemConnector.getDevclass as jest.Mock).mockResolvedValue(undefined);
+
+            await expect(checkTransports.run(ctx)).resolves.toBeUndefined();
+
+            expect(prompt).not.toHaveBeenCalled();
+            expect(Logger.warning).not.toHaveBeenCalled();
+            expect(Logger.error).not.toHaveBeenCalled();
+            expect(Logger.info).toHaveBeenCalledWith(expect.stringContaining('1 object(s) are still in the original SAP package(s) ZROOT'));
+            expect(SystemConnector.getDevclass).toHaveBeenCalledWith('ZROOT');
+        });
+
+        test('an object in an original SAP package that exists on the system is still treated as moved', async () => {
+            const ctx = movedContext();
+            (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([{ ...moved, devclass: 'ZROOT' }]);
+            (SystemConnector.getSubpackages as jest.Mock).mockResolvedValue([]);
+            ctx.runtime.update.getDevclass = () => '$ROOT';
+            (SystemConnector.getDevclass as jest.Mock).mockResolvedValue({ devclass: 'ZROOT', parentcl: '' });
+
+            await expect(checkTransports.run(ctx)).rejects.toThrow('Cannot overwrite objects moved outside pkg');
         });
 
         test('an existing object that the installed release did not ship is still refused', async () => {

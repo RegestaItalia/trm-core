@@ -25,6 +25,32 @@ export async function checkObjectsLocks(e071: E071[]): Promise<void> {
     }
 }
 
+/**
+ * Returns the objects whose SAP package is one of the release's original SAP packages (`releaseTdevc`) and doesn't
+ * exist on the system. tp imports objects with their original package, and the install then assigns them to the
+ * install packages: such objects are left over by an install that didn't finish that assignment.
+ */
+export async function findUnassignedObjects(objects: TADIR[], releaseTdevc: TDEVC[]): Promise<TADIR[]> {
+    const normalize = (devclass: string | undefined) => (devclass || '').trim().toUpperCase();
+    const originals = new Set(releaseTdevc.map(o => normalize(o.devclass)).filter(Boolean));
+    // objects share few SAP packages: look each one up once
+    const missing = new Map<string, Promise<boolean>>();
+    const unassigned: TADIR[] = [];
+    for (const o of objects) {
+        const devclass = normalize(o.devclass);
+        if (!originals.has(devclass)) {
+            continue;
+        }
+        if (!missing.has(devclass)) {
+            missing.set(devclass, SystemConnector.getDevclass(devclass).then(tdevc => !tdevc));
+        }
+        if (await missing.get(devclass)) {
+            unassigned.push(o);
+        }
+    }
+    return unassigned;
+}
+
 /** Objects checked with one existence call while the progress is shown, by connector kind. */
 export const EXISTING_OBJECTS_CHUNK_SIZE = 100;
 export const EXISTING_OBJECTS_BULK_CHUNK_SIZE = 1000;
@@ -370,13 +396,23 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                     const rootDevclass = rootPackage.getDevclass();
                     if (rootDevclass) {
                         const subpackages = (await SystemConnector.getSubpackages(rootDevclass)).map(o => o.devclass);
-                        const outside = existingObjects.filter(o => {
+                        const inUpdatedPackage = existingObjects.filter(o => {
                             if (subpackages.includes(o.devclass) || rootDevclass === o.devclass) {
                                 Logger.log(`${o.pgmid} ${o.object} ${o.objName} already in system but devclass ${o.devclass} is part of the same trm package in update`, true);
                                 return false;
                             }
                             return true;
                         });
+                        // Objects still assigned to an original SAP package of the release that doesn't exist on the
+                        // system: tp imported them with it, and the install didn't reassign them to the install packages
+                        // (e.g. it read a stale TADIR buffer). Nobody moved them: the update reassigns them.
+                        const unassigned = await findUnassignedObjects(inUpdatedPackage.filter(o => !owners.has(o)), mergedTDEVC);
+                        if (unassigned.length > 0) {
+                            const unassignedPackages = [...new Set(unassigned.map(o => o.devclass))].join(', ');
+                            Logger.info(`${unassigned.length} object(s) are still in the original SAP package(s) ${unassignedPackages}, which don't exist on ${SystemConnector.getDest()}: a previous install didn't finish assigning them to the install packages, this update does`);
+                            unassigned.forEach(o => Logger.log(`${o.pgmid} ${o.object} ${o.objName} already in system in missing original devclass ${o.devclass}: reassigned by the update`, true));
+                        }
+                        const outside = inUpdatedPackage.filter(o => !unassigned.includes(o));
                         // Objects of the installed release that the customer moved to another (non-TRM) SAP package:
                         // overwriting them moves them back, so it can be confirmed. Anything else can't be taken over.
                         const installedKeys = new Set(outside.length > 0 && rootPackage.getTransport()
