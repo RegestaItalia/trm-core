@@ -19,6 +19,37 @@ const nodeRfcLib = 'node-rfc';
 const connectionCheckTimeoutSeconds = 3;
 const openTimeoutSeconds = 5;
 
+// XML 1.0 Char production: https://www.w3.org/TR/REC-xml/#NT-Char
+function isXmlChar(codePoint: number): boolean {
+    return codePoint === 0x9 || codePoint === 0xa || codePoint === 0xd ||
+        (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+        (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+        (codePoint >= 0x10000 && codePoint <= 0x10ffff);
+}
+
+// CALL TRANSFORMATION id writes control characters of string fields (e.g. tp output) as character
+// references such as &#0;, which XML 1.0 doesn't allow and the XML parser rejects
+export function removeInvalidXmlCharReferences(sXml: string): string {
+    return sXml.replace(/&#(x[0-9a-fA-F]+|[0-9]+);/g, (reference: string, value: string) => {
+        const codePoint = value[0] === 'x' ? parseInt(value.slice(1), 16) : parseInt(value, 10);
+        return isXmlChar(codePoint) ? reference : '';
+    });
+}
+
+// sax errors end with "Line: n\nColumn: n\nChar: c" (0-based line)
+export function getXmlErrorContext(sXml: string, message: string): string | undefined {
+    const position = /Line: (\d+)\s+Column: (\d+)/.exec(message);
+    if (!position) {
+        return undefined;
+    }
+    const line = sXml.split('\n')[parseInt(position[1], 10)];
+    if (line === undefined) {
+        return undefined;
+    }
+    const column = parseInt(position[2], 10);
+    return JSON.stringify(line.substring(Math.max(0, column - 80), column + 20));
+}
+
 /**
  * Loads a node-rfc compatible library (a module exporting the RFC `Client`).
  */
@@ -537,11 +568,13 @@ export class RFCClient implements IClient {
     }
 
     private parseImportTransportResult(data: Buffer | string, resource: string): struct.STMS_TP_IMPORT {
+        let sXml: string;
         try {
             if (data === undefined || data === null || data.toString().trim() === '') {
                 throw new Error('Empty import result');
             }
-            const parsed = xml.xml2js(data.toString(), { compact: true }) as xml.ElementCompact;
+            sXml = removeInvalidXmlCharReferences(data.toString());
+            const parsed = xml.xml2js(sXml, { compact: true }) as xml.ElementCompact;
             const importResult = parsed['asx:abap'] && parsed['asx:abap']['asx:values'] && parsed['asx:abap']['asx:values']['IMPORT'];
             if (!importResult || !importResult.REQUEST || !importResult.ALERT) {
                 throw new Error('Unexpected ABAP XML import result');
@@ -607,7 +640,8 @@ export class RFCClient implements IClient {
             if (error instanceof RFCClientError) {
                 throw error;
             }
-            throw new RFCClientError("ZPARSE_API_DATA", null, error, `Can't parse import result: ${getErrorMessage(error)}`, resource);
+            const near = sXml ? getXmlErrorContext(sXml, getErrorMessage(error)) : undefined;
+            throw new RFCClientError("ZPARSE_API_DATA", null, error, `Can't parse import result: ${getErrorMessage(error)}${near ? `\nNear: ${near}` : ''}`, resource);
         }
     }
 

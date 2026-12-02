@@ -333,6 +333,43 @@ describe('RFCClient importTransport', () => {
         expect(call.mock.calls[0][1]).toEqual({ SYSTEM: 'DEV', TRKORR: 'DEVK900001' });
         expect(call.mock.calls[1][1]).toEqual({ SYSTEM: 'DEV', TRKORR: 'DEVK900001', TEST: 'X' });
     });
+
+    const importResultXml = (stdoutLine: string, alertText: string = '') => '<?xml version="1.0" encoding="utf-8"?>' +
+        '<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0"><asx:values><IMPORT>' +
+        '<REQUEST><TRKORR>DEVK900001</TRKORR></REQUEST><TP_RET_CODE>0004</TP_RET_CODE>' +
+        `<TP_STDOUT><TPSTDOUT><LINE>${stdoutLine}</LINE></TPSTDOUT></TP_STDOUT>` +
+        `<ALERT><ID>A1</ID><TEXT>${alertText}</TEXT></ALERT>` +
+        '</IMPORT></asx:values></asx:abap>';
+
+    test('test import result with control character references (tp output) is parsed', async () => {
+        const call = jest.fn(async () => ({
+            testResult: Buffer.from(importResultXml('tp&#0; finished&#x1B;&#x0009;ok&#10;&#xFFFE;&#65;&amp;&lt;'))
+        }));
+        const client = createClient(call);
+
+        const result = await client.importTransport('devk900001', 'dev', true);
+
+        expect(result).toMatchObject({
+            request: { trkorr: 'DEVK900001' },
+            tpRetCode: '0004',
+            tpStdout: [{ line: 'tp finished\tok\nA&<' }],
+            alert: { id: 'A1' }
+        });
+    });
+
+    test('an unparsable test import result reports the text near the error', async () => {
+        const call = jest.fn(async () => ({
+            testResult: importResultXml('tp output', 'bad &unknown; entity')
+        }));
+        const client = createClient(call);
+
+        const error = await client.importTransport('devk900001', 'dev', true).catch(e => e);
+
+        expect(error).toBeInstanceOf(RFCClientError);
+        expect(error.message).toContain("Can't parse import result");
+        expect(error.message).toContain('Near: ');
+        expect(error.message).toContain('bad &unknown;');
+    });
 });
 
 describe('RFCClient getHttpBaseUrl', () => {
