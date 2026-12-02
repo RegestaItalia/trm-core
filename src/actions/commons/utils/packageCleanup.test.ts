@@ -191,6 +191,8 @@ describe('planInstalledPackageCleanup', () => {
         const plan = await planInstalledPackageCleanup(context(shipped, { noInquirer: false }), target(shipped, { keptDevclasses: ['ZROOT', 'ZSUB'] }));
 
         expect(prompt).toHaveBeenCalledTimes(1);
+        // UI clients list the objects with the question: the CLI only logs them
+        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ details: { text: 'R3TR PROG ZLOCAL_A\nR3TR PROG ZLOCAL_B' } }));
         expect(keys(plan.excludeObjects)).toEqual(['PROG ZLOCAL_A', 'PROG ZLOCAL_B']);
         expect(plan.previewObjects).toEqual([]);
     });

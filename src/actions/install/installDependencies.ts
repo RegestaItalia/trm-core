@@ -35,14 +35,12 @@ export const installDependencies: Step<InstallWorkflowContext> = {
     run: async (context: InstallWorkflowContext): Promise<void> => {
         //1- list dependencies to install
         const total = context.runtime.dependencies.length;
-        Logger.info(total === 1 ? `There is 1 dependency to install:` : `There are ${total} dependencies to install:`);
-        context.runtime.dependencies.forEach((o, i) => {
-            if(o.status === 'versionMismatch'){
-                Logger.info(`  ${i+1}/${total} ${o.dependency.name} ${o.dependency.version} (incompatible: v${o.installedVersion} installed)`);
-            }else{
-                Logger.info(`  ${i+1}/${total} ${o.dependency.name} ${o.dependency.version} (missing)`);
-            }
-        });
+        const dependenciesTitle = total === 1 ? `There is 1 dependency to install:` : `There are ${total} dependencies to install:`;
+        const dependenciesList = context.runtime.dependencies.map((o, i) => o.status === 'versionMismatch'
+            ? `${i+1}/${total} ${o.dependency.name} ${o.dependency.version} (incompatible: v${o.installedVersion} installed)`
+            : `${i+1}/${total} ${o.dependency.name} ${o.dependency.version} (missing)`);
+        Logger.info(dependenciesTitle);
+        dependenciesList.forEach(line => Logger.info(`  ${line}`));
 
         //2- prompt install (not again for dependencies a parent install already confirmed)
         let confirmInstall = true;
@@ -55,7 +53,8 @@ export const installDependencies: Step<InstallWorkflowContext> = {
                 type: 'confirm',
                 default: true,
                 message: context.runtime.dependencies.some(o => o.status === 'versionMismatch') ? `Install or replace dependencies?` : `Install missing dependencies?`,
-                name: 'confirmInstall'
+                name: 'confirmInstall',
+                details: { title: dependenciesTitle.replace(/:$/, ''), text: dependenciesList.join('\n') }
             })).confirmInstall;
         }
         if(!confirmInstall){

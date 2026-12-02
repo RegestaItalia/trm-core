@@ -10,6 +10,7 @@ Legend
 
 2026-11-13 v11.5.0
 -------------------
+! confirmations whose context was only logged (changes overwritten or deleted by install/uninstall, objects moved outside the package, existing objects, dependencies to install, objects and customizing deleted by the cleanup) pass it as question details (trm-commons 5.7.0): GUIs show it with the question, the CLI output is unchanged
 + releaseOpenActionLocks: clients call it when a command ends to retry the release of SAP action locks still held (failed release, or an uncertain acquisition whose cleanup failed)
 + RFCSystemConnector.getHttpBaseUrl: HTTP base URL of the system, optionally with an ICF service path (RFC only, /ATRM/GET_HTTP_BASE_URL)
 + SystemConnector.invalidateMetadata, RFCClient.invalidateMetadata: drop the RFC library's cached function/structure metadata, so the next call re-reads changed function module signatures. Uses open-rfc's Client.invalidateMetadata when available; no-op with node-rfc and REST, a failure is ignored

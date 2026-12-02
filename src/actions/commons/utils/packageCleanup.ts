@@ -634,7 +634,7 @@ async function planCustomizingDeletion(context: PackageCleanupContext, target: P
         Logger.warning(`${message}:\n${list(generic)}`, { important: true });
         const { deleteGeneric } = context.rawInput.contextData?.noInquirer
             ? { deleteGeneric: false }
-            : await Inquirer.prompt({ name: 'deleteGeneric', type: 'confirm', message: `${message}. Delete ${generic.length === 1 ? 'it' : 'them'}?`, default: false });
+            : await Inquirer.prompt({ name: 'deleteGeneric', type: 'confirm', message: `${message}. Delete ${generic.length === 1 ? 'it' : 'them'}?`, default: false, details: { text: list(generic) } });
         if (!deleteGeneric) {
             Logger.warning(`Keeping ${generic.length} generic customizing ${generic.length === 1 ? 'entry' : 'entries'}.`, { important: true });
             excluded.push(...generic);
@@ -645,7 +645,7 @@ async function planCustomizingDeletion(context: PackageCleanupContext, target: P
         Logger.warning(`${message}:\n${list(specific)}`, { important: true });
         const { deleteCustomizing } = context.rawInput.contextData?.noInquirer
             ? { deleteCustomizing: true }
-            : await Inquirer.prompt({ name: 'deleteCustomizing', type: 'confirm', message: `${message}. Delete ${specific.length === 1 ? 'it' : 'them'}?`, default: true });
+            : await Inquirer.prompt({ name: 'deleteCustomizing', type: 'confirm', message: `${message}. Delete ${specific.length === 1 ? 'it' : 'them'}?`, default: true, details: { text: list(specific) } });
         if (!deleteCustomizing) {
             Logger.warning(`Keeping ${specific.length} customizing ${specific.length === 1 ? 'row' : 'rows'}.`, { important: true });
             excluded.push(...specific);
@@ -961,7 +961,8 @@ export async function planInstalledPackageCleanup(context: PackageCleanupContext
                         name: 'deleteExtraObjects',
                         type: 'confirm',
                         message: `${extraObjectsMessage}. Continue?`,
-                        default: true
+                        default: true,
+                        details: { text: extraObjectsList.join('\n') }
                     });
                 if (!deleteExtraObjects) {
                     // backed up anyway (they are in the installation's packages), never deleted
@@ -1057,7 +1058,8 @@ export async function planInstalledPackageCleanup(context: PackageCleanupContext
                     name: 'deleteMovedObjects',
                     type: 'confirm',
                     message: `Delete ${movedObjects.length} installed objects moved outside this installation too?`,
-                    default: false
+                    default: false,
+                    details: { text: movedObjects.map(object => `${object.pgmid} ${object.object} ${object.objName} (now in SAP package ${object.devclass})`).join('\n') }
                 });
             if (!deleteMovedObjects) {
                 movedObjects.forEach(object => movedKeys.add(objectKey(object)));
@@ -1205,7 +1207,8 @@ async function keepLocalObjects(context: PackageCleanupContext, plan: CleanupPla
             name: 'keepLocal',
             type: 'confirm',
             message: `${leftovers.length} objects of ${labels.packageName} ${labels.version} in local SAP packages ${packages} can't be deleted: the SAP package API can't create the transportable package needed to back them up. Continue and keep them?`,
-            default: true
+            default: true,
+            details: { text: leftovers.map(object => `${object.pgmid} ${object.object} ${object.objName} (${object.devclass})`).join('\n') }
         });
         if (!keepLocal) {
             throw new Error(`Aborted: ${leftovers.length} objects of ${labels.packageName} ${labels.version} in local SAP packages can't be deleted.`);

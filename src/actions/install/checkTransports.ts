@@ -397,7 +397,8 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                         }
                         if (movedOut.length > 0 && !noExistingObjects) {
                             const movedList = movedOut.map(o => `${o.pgmid} ${o.object} ${o.objName} (now in SAP package ${o.devclass})`).join('\n');
-                            Logger.warning(`${movedOut.length} object(s) of the installed release were moved outside its SAP packages:\n${movedList}`, { important: true });
+                            const movedReason = `${movedOut.length} object(s) of the installed release were moved outside its SAP packages`;
+                            Logger.warning(`${movedReason}:\n${movedList}`, { important: true });
                             if (context.rawInput.contextData.noInquirer) {
                                 throw new Error(`Cannot overwrite objects moved outside ${rootPackage.packageName}: confirm interactively, or install with the noExistingObjects check.`);
                             }
@@ -405,7 +406,8 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                                 name: 'overwriteMoved',
                                 type: 'confirm',
                                 message: `Overwrite them and move them back into the SAP packages of ${rootPackage.packageName}?`,
-                                default: false
+                                default: false,
+                                details: { title: movedReason, text: movedList }
                             });
                             if (!overwriteMoved) {
                                 throw new Error(`Install aborted.`);
@@ -418,11 +420,15 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                             //can't confirm the overwrite without a prompt: fail closed
                             throw new Error(`Couldn't determine root SAP package for "${rootPackage.packageName}", ${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}:\n${sObjs}`);
                         } else {
+                            //the CLI shows only the question: list the objects before it
+                            const existingReason = `${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}`;
+                            Logger.warning(`${existingReason}:\n${sObjs}`, { important: true });
                             const ow = (await Inquirer.prompt({
                                 message: `Couldn't determine root SAP package for "${rootPackage.packageName}", ${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}. Continue?`,
                                 type: 'confirm',
                                 name: 'ow',
-                                default: true
+                                default: true,
+                                details: { title: existingReason, text: sObjs }
                             })).ow;
                             if (!ow) {
                                 throw new Error(`${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}:\n${sObjs}`);

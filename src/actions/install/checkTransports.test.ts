@@ -132,6 +132,16 @@ describe('check-transports existing objects with unknown root devclass', () => {
         expect(prompt).not.toHaveBeenCalled();
     });
 
+    test('the confirmation is preceded by the list of existing objects, also given as details', async () => {
+        const ctx = context({ noInquirer: false });
+        const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ ow: true } as any);
+        await expect(checkTransports.run(ctx)).resolves.toBeUndefined();
+        const list = '1 object(s) already exist on target system TST';
+        expect(Logger.warning).toHaveBeenCalledWith(`${list}:\nR3TR CLAS ZCL_FOREIGN`, { important: true });
+        expect((Logger.warning as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(prompt.mock.invocationCallOrder[0]);
+        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ name: 'ow', details: expect.objectContaining({ title: list }) }));
+    });
+
     test('non-interactive mode continues when existing objects are explicitly allowed', async () => {
         await expect(checkTransports.run(context({ noInquirer: true, noExistingObjects: true }))).resolves.toBeUndefined();
         expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('1 object(s) already exist'), { important: true });
@@ -300,7 +310,11 @@ describe('check-transports existing objects on update', () => {
             ctx.rawInput.contextData.noInquirer = false;
             const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ overwriteMoved: true } as any);
             await expect(checkTransports.run(ctx)).resolves.toBeUndefined();
-            expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ name: 'overwriteMoved', default: false }));
+            expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
+                name: 'overwriteMoved',
+                default: false,
+                details: { title: '1 object(s) of the installed release were moved outside its SAP packages', text: 'R3TR CLAS ZCL_OWN (now in SAP package ZCUSTOMER)' }
+            }));
             expect(Logger.warning).toHaveBeenCalledWith('1 object(s) of the installed release were moved outside its SAP packages:\nR3TR CLAS ZCL_OWN (now in SAP package ZCUSTOMER)', { important: true });
         });
 
