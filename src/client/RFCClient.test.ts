@@ -251,6 +251,24 @@ describe('RFCClient resetTableBuffer', () => {
     });
 });
 
+describe('RFCClient updateTrmPackageData', () => {
+    it('does not change the row it is given: the caller reads it again after the call', async () => {
+        const call = mockCalls({ '/ATRM/UPDATE_TRM_PACKAGE_DATA': () => ({}) });
+        const client = createClient(call);
+        const row = {
+            package_name: 'trm-server', package_registry: 'public', manifest: Buffer.from('<m/>'),
+            trkorr: 'TRMK900000', integrity: 'sha', devclass: '$TRM'
+        };
+
+        await client.updateTrmPackageData(row);
+
+        expect(call).toHaveBeenCalledWith('/ATRM/UPDATE_TRM_PACKAGE_DATA', {
+            DATA: { PACKAGE_NAME: 'trm-server', PACKAGE_REGISTRY: 'public', MANIFEST: row.manifest, TRKORR: 'TRMK900000', INTEGRITY: 'sha', DEVCLASS: '$TRM' }
+        }, undefined);
+        expect(Object.keys(row)).toEqual(['package_name', 'package_registry', 'manifest', 'trkorr', 'integrity', 'devclass']);
+    });
+});
+
 describe('RFCClient getDest', () => {
     beforeEach(() => {
         jest.clearAllMocks();
