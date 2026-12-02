@@ -5,7 +5,11 @@ jest.mock('../../systemConnector', () => ({
         restoreInstallMetadata: jest.fn(),
         setInstallTransports: jest.fn(),
         updateTrmPackageData: jest.fn(),
-        getTrmPackageData: jest.fn()
+        getTrmPackageData: jest.fn(),
+        isStateless: jest.fn(() => false),
+        closeConnection: jest.fn(),
+        connect: jest.fn(),
+        getDest: jest.fn(() => 'TST')
     }
 }));
 
@@ -14,6 +18,12 @@ import { SystemConnector } from '../../systemConnector';
 import { RegistryType } from '../../registry';
 import { updatePackageData } from './updatePackageData';
 import { Logger } from 'trm-commons';
+import { RFCClientError } from '../../client/RFCClientError';
+
+function programLoadError(): RFCClientError {
+    return new RFCClientError('LOAD_PROGRAM_CLASS_MISMATCH', { no: '', class: '', v1: '', v2: '', v3: '', v4: '' } as any,
+        {}, 'Class interface changed at runtime.', '/ATRM/UPDATE_TRM_PACKAGE_DATA');
+}
 
 function context() {
     return {
@@ -336,6 +346,52 @@ describe('install package metadata writes', () => {
             installDevc: [],
             installTr: []
         });
+    });
+
+    test('a package row committed before its BAdI failed to load completes the install without rollback', async () => {
+        const ctx = context();
+        ctx.runtime.update = {};
+        jest.spyOn(Logger, 'warning').mockImplementation(() => undefined as never);
+        jest.spyOn(SystemConnector, 'updateTrmPackageData').mockRejectedValue(programLoadError());
+        // the stored row read before writing, then the row read back after the repeated failure
+        jest.spyOn(SystemConnector, 'getTrmPackageData')
+            .mockResolvedValueOnce(storedRow)
+            .mockImplementationOnce(async () => ctx.revert.metadataPackageRow);
+
+        await expect(execute('metadata-test', [updatePackageData], ctx)).resolves.toBeDefined();
+
+        expect(SystemConnector.updateTrmPackageData).toHaveBeenCalledTimes(2);
+        expect(SystemConnector.connect).toHaveBeenCalledTimes(2);
+        expect(SystemConnector.restoreInstallMetadata).not.toHaveBeenCalled();
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('BAdI'));
+    });
+
+    test('a package row write failing to load in two sessions without a committed row is rolled back', async () => {
+        const ctx = context();
+        ctx.runtime.update = {};
+        jest.spyOn(SystemConnector, 'updateTrmPackageData').mockRejectedValue(programLoadError());
+        jest.spyOn(SystemConnector, 'getTrmPackageData')
+            .mockResolvedValueOnce(storedRow)
+            .mockResolvedValueOnce(storedRow);
+
+        await expect(execute('metadata-test', [updatePackageData], ctx)).rejects.toThrow('Class interface changed at runtime.');
+
+        expect(SystemConnector.restoreInstallMetadata).toHaveBeenCalledWith(expect.objectContaining({ package: storedRow, packageExists: true }));
+    });
+
+    test('a rollback restore committed before its BAdI failed to load is not a rollback failure', async () => {
+        const ctx = context();
+        ctx.runtime.update = {};
+        jest.spyOn(Logger, 'warning').mockImplementation(() => undefined as never);
+        jest.spyOn(SystemConnector, 'getTrmPackageData').mockResolvedValue(storedRow);
+        jest.spyOn(SystemConnector, 'updateTrmPackageData').mockRejectedValue(new Error('row failed'));
+        jest.spyOn(SystemConnector, 'restoreInstallMetadata').mockRejectedValue(programLoadError());
+
+        await expect(updatePackageData.run(ctx)).rejects.toThrow('row failed');
+        await expect(updatePackageData.revert(ctx)).resolves.toBeUndefined();
+
+        expect(SystemConnector.restoreInstallMetadata).toHaveBeenCalledTimes(2);
+        expect(SystemConnector.connect).toHaveBeenCalledTimes(2);
     });
 
     test('workflow execution invokes metadata revert when the package row write fails', async () => {

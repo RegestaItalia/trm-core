@@ -36,6 +36,8 @@ Legend
 ! trm-server/trm-rest upgrade: after the import, the imported release is called (ping) before an import error is reported. When it can't be loaded (syntax/generation error), the error tells to reset the TFDIR/ENLFDIR buffers, regenerate the program and install again with overwrite. An authorization failure still asks for ZTRM_AUTH
 + TransportImportOptions (backendUpgrade) for Transport.import and Transport.importMultiple
 * install: a test import result (RFC, /ATRM/IMPORT_TR and /ATRM/IMPORT_TR_MULTIPLE) whose tp output holds a control character no longer fails with "Can't parse import result: Invalid character entity". CALL TRANSFORMATION id writes such characters as references (e.g. &#0;) that XML 1.0 doesn't allow; they are removed before parsing. If the result still can't be parsed, the error shows the text near the failing position
+* install/uninstall/publish: the TRM package data writes (/ATRM/UPDATE_TRM_PACKAGE_DATA and the rollback restore) commit and then call the /ATRM/TRM_PACKAGE_DATA BAdI. A program load error (LOAD_PROGRAM_*, e.g. LOAD_PROGRAM_CLASS_MISMATCH after a BAdI implementation's class load went stale) is retried once in a new SAP session; if it fails again and the row is committed, only a warning reports the failed BAdI implementations (check ST22) instead of rolling back a completed install or reporting an incomplete rollback
++ isProgramLoadError, updateTrmPackageDataResiliently, restoreInstallMetadataResiliently
 
 2026-11-09 v11.4.0
 -------------------

@@ -2,6 +2,7 @@ import { Step } from "@simonegaffurini/sammarksworkflow";
 import { UninstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
+import { restoreInstallMetadataResiliently } from "../commons/utils";
 
 /**
  * Workflow step that removes the uninstalled package from the target system's TRM package table.
@@ -22,7 +23,7 @@ export const removePackageData: Step<UninstallWorkflowContext> = {
         // Mark before the mutating await: SAP may commit the removal and still
         // fail while returning the response.
         context.revert.metadataRemoveStarted = true;
-        await SystemConnector.restoreInstallMetadata({
+        await restoreInstallMetadataResiliently({
             package: context.revert.metadataPreviousPackageRow,
             packageExists: false,
             installDevc: [],
@@ -35,7 +36,7 @@ export const removePackageData: Step<UninstallWorkflowContext> = {
             return;
         }
         const previousRow = context.revert.metadataPreviousPackageRow;
-        await SystemConnector.restoreInstallMetadata({
+        await restoreInstallMetadataResiliently({
             package: previousRow,
             packageExists: true,
             installDevc: context.runtime.previousInstallPackages.map(replacement => ({

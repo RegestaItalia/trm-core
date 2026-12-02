@@ -2,7 +2,7 @@ import { Step } from "@simonegaffurini/sammarksworkflow";
 import { InstallPackageReplacements, InstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
-import { installRegistryKey, lacksTrmBackendApis } from "../commons/utils";
+import { installRegistryKey, lacksTrmBackendApis, restoreInstallMetadataResiliently, updateTrmPackageDataResiliently } from "../commons/utils";
 import { Manifest } from "../../manifest";
 import { ZTRM_INSTALLDEVC, ZTRM_INSTALLTR } from "../../client";
 import { TrmTransportIdentifier } from "../../transport";
@@ -114,7 +114,7 @@ export async function recordInstalledRelease(context: InstallWorkflowContext): P
             await SystemConnector.setInstallTransports(context.rawInput.packageData.name, packageRegistry, installTr);
             stepDone();
         }
-        await SystemConnector.updateTrmPackageData(context.revert.metadataPackageRow);
+        await updateTrmPackageDataResiliently(context.revert.metadataPackageRow);
         stepDone();
     } finally {
         bar.stop();
@@ -148,7 +148,7 @@ export const updatePackageData: Step<InstallWorkflowContext> = {
         }
         if (!context.runtime.update) {
             if (context.revert.metadataPackageRow) {
-                await SystemConnector.restoreInstallMetadata({
+                await restoreInstallMetadataResiliently({
                     package: context.revert.metadataPackageRow,
                     packageExists: false,
                     installDevc: [],
@@ -164,7 +164,7 @@ export const updatePackageData: Step<InstallWorkflowContext> = {
         // install wrote when none was stored) and replaces the mappings and install transports.
         const previousRow = context.revert.metadataPreviousPackageRow;
         const packageRow = previousRow || context.revert.metadataPackageRow;
-        await SystemConnector.restoreInstallMetadata({
+        await restoreInstallMetadataResiliently({
             package: packageRow,
             packageExists: !!previousRow,
             installDevc: installDevcRows(context.rawInput.packageData.name, packageRow.package_registry, context.runtime.previousInstallPackages),
