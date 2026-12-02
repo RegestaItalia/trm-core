@@ -12,6 +12,9 @@ Legend
 -------------------
 ! confirmations whose context was only logged (changes overwritten or deleted by install/uninstall, objects moved outside the package, existing objects, dependencies to install, objects and customizing deleted by the cleanup) pass it as question details (trm-commons 5.7.0): GUIs show it with the question, the CLI output is unchanged
 ! install: a failed post activity no longer fails and rolls back the install: it is logged (an SAP error without a message, e.g. a dump closing the connection, points to ST22), the next post activities still run and the summary lists the failed ones
+* transport release: an export that stops between two phases (no phase running and the release log unchanged for 10 minutes, Transport.releaseExportStallTimeoutMs) fails with TransportExportStalledError instead of waiting the 30 minute timeout; a warning after 2 minutes says the export may be stuck. A running phase (e.g. a long main export) is still only limited by the 30 minute timeout
+* transport release: a release with a skipped log (install dummy transports, deletion transports) that takes more than 30 seconds shows its progress and the export phase it waits for, instead of no feedback; the timeout error names that phase too
++ TransportExportStalledError
 + releaseOpenActionLocks: clients call it when a command ends to retry the release of SAP action locks still held (failed release, or an uncertain acquisition whose cleanup failed)
 + RFCSystemConnector.getHttpBaseUrl: HTTP base URL of the system, optionally with an ICF service path (RFC only, /ATRM/GET_HTTP_BASE_URL)
 + SystemConnector.invalidateMetadata, RFCClient.invalidateMetadata: drop the RFC library's cached function/structure metadata, so the next call re-reads changed function module signatures. Uses open-rfc's Client.invalidateMetadata when available; no-op with node-rfc and REST, a failure is ignored

@@ -8,6 +8,7 @@ export * from "./TrmTransportIdentifier";
 export * from "./R3transLogParser";export * from "./TransportImportError";
 export * from "./TransportTmsError";
 export * from "./TransportReleaseTpError";
+export * from "./TransportExportStalledError";
 export * from "./TpLog";
 
 export * from "./TransportDescription";

@@ -28,6 +28,7 @@ import execute, { Step } from '@simonegaffurini/sammarksworkflow';
 import { Inquirer, Logger } from 'trm-commons';
 import { SystemConnector } from '../../systemConnector';
 import { Transport } from '../../transport';
+import { TransportExportStalledError } from '../../transport/TransportExportStalledError';
 import { prepareDevc } from './prepareDevc';
 import { prepareTadir } from './prepareTadir';
 import { prepareLang } from './prepareLang';
@@ -132,6 +133,20 @@ describe('install prepare transport rollback', () => {
     describe.each(cases)('%s preparation', (kind, step) => {
         test.each(['release', 'registry', 'upload', 'testImport'])('%s failure cleans the generated dummy', async point => {
             await runFailure(kind, step, point);
+        });
+
+        test('a stalled dummy export (left in "release started" status) is dequeued, not deleted, and the stall is reported', async () => {
+            const ctx = context(registryTransport);
+            dummy.release.mockRejectedValue(new TransportExportStalledError(dummy.trkorr, 'TST', 'EXPORT PREPARATION', 'MAIN EXPORT', 600000, '/usr/sap/trans/log/TSTE900001.TST'));
+            dummy.canBeDeleted.mockResolvedValue(false);
+
+            await expect(execute('test', [step], ctx)).rejects.toThrow(`Export of transport ${dummy.trkorr} stalled`);
+
+            const tracked = kind === 'cust' ? ctx.revert.createdTransports.cust[0] : ctx.revert.createdTransports[kind];
+            expect(tracked).toBe(dummy);
+            expect(dummy.delete).not.toHaveBeenCalled();
+            expect(SystemConnector.deleteTmsTransport).toHaveBeenCalledWith(dummy.trkorr, 'TST');
+            expect(Transport.upload).not.toHaveBeenCalled();
         });
 
         test('download failure is tolerated but later failure still deletes the tracked dummy', async () => {

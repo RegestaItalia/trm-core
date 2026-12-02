@@ -17,6 +17,7 @@ import { SystemConnector } from "../systemConnector";
 import chalk from "chalk";
 import { TransportTmsError } from "./TransportTmsError";
 import { getReleaseTpCheckReturnCode, isTpInternalReturnCode, TransportReleaseTpError } from "./TransportReleaseTpError";
+import { TransportExportStalledError } from "./TransportExportStalledError";
 import { assignTransportRole, recordTransportEvent, recordTransportImports, transportRole } from "../actionLog";
 import type { ActionLogTransportRole } from "../client/struct/ActionLog";
 
@@ -37,6 +38,24 @@ export type TransportImportOptions = {
 /** A tp status row (TPSTAT) with its timestamp key. */
 type TpStatusRow = TPSTAT & { timestamp: string };
 
+/** Release log state at a poll. */
+type ReleaseLogPollState = {
+    /** Export phases that ended. */
+    logResult: ReleaseLogStep[],
+    /** A phase started and didn't end yet. */
+    running: boolean,
+    /** Time since the log last changed. */
+    idleMs: number
+};
+
+type ReleaseLogPollResult = {
+    completed: boolean,
+    stalled: boolean,
+    state: ReleaseLogPollState,
+    logResult: ReleaseLogStep[],
+    releaseLog: string
+};
+
 
 const RELEASE_LOG_STEPS: { id: string, name: string, namePadding: string }[] = [
     { id: 'ETP182', name: 'CHECK WRITEABILITY OF BUFFERS', namePadding: '' },
@@ -49,6 +68,19 @@ export class Transport {
      * Maximum time to wait for a release log to report every export step.
      */
     public static releaseLogTimeoutMs: number = 30 * 60 * 1000;
+
+    /**
+     * Maximum time the release log may stay unchanged while no export phase is running (one phase ended and
+     * the next didn't start): tp stopped on the application server, and the export would never end.
+     * A running phase (e.g. a long main export) isn't limited by this, only by {@link releaseLogTimeoutMs}.
+     */
+    public static releaseExportStallTimeoutMs: number = 10 * 60 * 1000;
+
+    /** After this long with no export phase running, a warning tells the user the export may be stuck. */
+    public static releaseExportIdleWarningMs: number = 2 * 60 * 1000;
+
+    /** A release that waits on its export longer than this shows its progress even when its log is skipped. */
+    public static releaseProgressQuietMs: number = 30 * 1000;
 
     private _fileNames: FileNames;
     private _e070: E070;
@@ -565,20 +597,22 @@ export class Transport {
         const tmpFolder = fs.mkdtempSync(path.join(tmpdir(), 'trm-release-'));
         var poll: Awaited<ReturnType<Transport['_pollReleaseLog']>>;
         try {
-            poll = await this._pollReleaseLog(tmpFolder, offset, () => {
+            poll = await this._pollReleaseLog(tmpFolder, offset, state => {
+                const elapsedMs = Date.now() - started;
+                // a quick release stays quiet when its log is skipped; a slow one tells the user what it waits for
+                const slow = elapsedMs >= Transport.releaseProgressQuietMs;
+                const status = slow ? `: ${Transport._describeReleasePhase(state)}` : '';
                 Logger.transportProgress({
                     trkorr: this.trkorr,
                     action: 'release',
                     started,
-                    text: `${Transport.getTransportIcon()}  Releasing ${this.trkorr} (${Transport._formatDuration(Date.now() - started)})...`
-                }, skipLog);
+                    text: `${Transport.getTransportIcon()}  Releasing ${this.trkorr} (${Transport._formatDuration(elapsedMs)})${status}...`
+                }, skipLog && !slow);
             });
         } finally {
             fs.rmSync(tmpFolder, { recursive: true, force: true });
         }
-        if (!poll.completed) {
-            throw new Error(`Timed out waiting for transport ${this.trkorr} release log "${poll.releaseLog}".`);
-        }
+        this._assertReleasePollEnded(poll);
         const exitCode = Transport._releaseLogExitCode(poll.logResult);
         if (exitCode >= 8) {
             Logger.log(`${this.trkorr} export ended with return code ${exitCode}, check "${poll.releaseLog}"`, true);
@@ -629,7 +663,7 @@ export class Transport {
 
         var poll: Awaited<ReturnType<Transport['_pollReleaseLog']>>;
         try {
-            poll = await this._pollReleaseLog(tmpFolder, offset, logResult => {
+            poll = await this._pollReleaseLog(tmpFolder, offset, ({ logResult }) => {
                 for (const step of steps) {
                     const logStep = logResult.find(o => o.id === step.id) || { name: step.name, exitCode: null as number };
                     const parsedExitCode = R3transLogParser.parseExitCode(logStep.exitCode);
@@ -649,9 +683,7 @@ export class Transport {
             multibar.stop();
         }
 
-        if (!poll.completed) {
-            throw new Error(`Timed out waiting for transport ${this.trkorr} release log "${poll.releaseLog}".`);
-        }
+        this._assertReleasePollEnded(poll);
         const exitCode = Transport._releaseLogExitCode(poll.logResult);
         const result = R3transLogParser.parseExitCode(exitCode).type;
         if (result === 'ERROR') {
@@ -666,19 +698,26 @@ export class Transport {
     }
 
     /**
-     * Polls the release log until it reports every export step (`completed`) or the timeout expires.
+     * Polls the release log until it reports every export step (`completed`), the export stalls (`stalled`:
+     * no phase running and the log unchanged for {@link releaseExportStallTimeoutMs}) or the timeout expires.
      * `offset` is the log size before the release: only what this release appended is read.
      */
-    private async _pollReleaseLog(tmpFolder: string, offset: number, onPoll: (logResult: ReleaseLogStep[]) => void): Promise<{ completed: boolean, logResult: ReleaseLogStep[], releaseLog: string }> {
+    private async _pollReleaseLog(tmpFolder: string, offset: number, onPoll: (state: ReleaseLogPollState) => void): Promise<ReleaseLogPollResult> {
         const filePaths = await Transport._getFilePaths(this._fileNames);
         const localPath = path.join(tmpFolder, this._fileNames.releaseLog);
         const deadline = Date.now() + Transport.releaseLogTimeoutMs;
         var logResult: ReleaseLogStep[] = [];
         var completed = false;
+        var stalled = false;
+        var state: ReleaseLogPollState = { logResult, running: false, idleMs: 0 };
+        //size of the whole log at the last change, undefined while it's missing
+        var lastSize: number | undefined;
+        var lastChangeAt = Date.now();
+        var idleWarned = false;
 
         //the log is downloaded into the temporary folder: a local file system error is not "log not ready yet"
         fs.mkdirSync(tmpFolder, { recursive: true });
-        while (!completed && Date.now() < deadline) {
+        while (!completed && !stalled && Date.now() < deadline) {
             logResult = [];
             var logBinary: Buffer;
             try {
@@ -686,6 +725,10 @@ export class Transport {
             } catch (e) {
                 //log not written yet
                 logBinary = undefined;
+            }
+            if (logBinary?.length !== lastSize) {
+                lastSize = logBinary?.length;
+                lastChangeAt = Date.now();
             }
             //a log shorter than the offset was replaced, not appended to
             if (logBinary && logBinary.length >= offset) {
@@ -702,16 +745,87 @@ export class Transport {
                     fs.rmSync(localPath, { force: true });
                 }
             }
-            completed = RELEASE_LOG_STEPS.every(step => {
-                const logStep = logResult.find(o => o.id === step.id);
-                return logStep && logStep.exitCode !== null && logStep.exitCode !== undefined;
-            });
-            onPoll(logResult);
-            if (!completed) {
+            completed = RELEASE_LOG_STEPS.every(step => Transport._isReleaseStepEnded(logResult, step.id));
+            state = {
+                logResult,
+                running: Transport._isReleasePhaseRunning(logBinary),
+                idleMs: Date.now() - lastChangeAt
+            };
+            onPoll(state);
+            if (!completed && !state.running) {
+                if (state.idleMs >= Transport.releaseExportStallTimeoutMs) {
+                    stalled = true;
+                } else if (!idleWarned && state.idleMs >= Transport.releaseExportIdleWarningMs) {
+                    idleWarned = true;
+                    const { lastPhase, nextPhase } = Transport._getReleasePhases(logResult);
+                    Logger.warning(`${Transport.getTransportIcon()}  ${this.trkorr}: ${nextPhase} hasn't started ` +
+                        `${Transport._formatDuration(state.idleMs)} ${lastPhase ? `after ${lastPhase} ended` : 'after the release'}. ` +
+                        `tp may be stuck on the application server: waiting up to ${Transport._formatDuration(Transport.releaseExportStallTimeoutMs)} before giving up.`);
+                }
+            }
+            if (!completed && !stalled) {
                 await setTimeout(1000); //each second
             }
         }
-        return { completed, logResult, releaseLog: filePaths.releaseLog };
+        return { completed, stalled, state, releaseLog: filePaths.releaseLog, logResult };
+    }
+
+    /** Throws when the poll ended without the export reporting every phase. */
+    private _assertReleasePollEnded(poll: ReleaseLogPollResult): void {
+        if (poll.completed) {
+            return;
+        }
+        if (poll.stalled) {
+            const { lastPhase, nextPhase } = Transport._getReleasePhases(poll.logResult);
+            throw new TransportExportStalledError(this.trkorr, SystemConnector.getDest(), lastPhase, nextPhase, poll.state.idleMs, poll.releaseLog);
+        }
+        throw new Error(`Timed out waiting for transport ${this.trkorr} release log "${poll.releaseLog}" ` +
+            `(${Transport._describeReleasePhase(poll.state)}).`);
+    }
+
+    private static _isReleaseStepEnded(logResult: ReleaseLogStep[], id: string): boolean {
+        const logStep = logResult.find(o => o.id === id);
+        return !!logStep && logStep.exitCode !== null && logStep.exitCode !== undefined;
+    }
+
+    /**
+     * Whether the log ends inside a phase block (`ETP199X` opened, `ETP199` not yet closed): that phase is running.
+     * The parser only reports a phase once its block is closed.
+     */
+    private static _isReleasePhaseRunning(log: Buffer | undefined): boolean {
+        var open = false;
+        for (const line of (log?.toString('latin1') || '').split(/\r?\n/)) {
+            if (/^\d\s*ETP199X/i.test(line)) {
+                open = true;
+            } else if (/^\d\s*ETP199/i.test(line)) {
+                open = false;
+            }
+        }
+        return open;
+    }
+
+    /** The first export phase that hasn't ended, and the one before it. */
+    private static _getReleasePhases(logResult: ReleaseLogStep[]): { lastPhase?: string, nextPhase: string } {
+        const nextIndex = RELEASE_LOG_STEPS.findIndex(step => !Transport._isReleaseStepEnded(logResult, step.id));
+        if (nextIndex < 0) {
+            return { lastPhase: RELEASE_LOG_STEPS[RELEASE_LOG_STEPS.length - 1].name, nextPhase: RELEASE_LOG_STEPS[RELEASE_LOG_STEPS.length - 1].name };
+        }
+        return {
+            lastPhase: nextIndex > 0 ? RELEASE_LOG_STEPS[nextIndex - 1].name : undefined,
+            nextPhase: RELEASE_LOG_STEPS[nextIndex].name
+        };
+    }
+
+    /** What the export is doing, for the user: the running phase, or the phase it waits for. */
+    private static _describeReleasePhase(state: ReleaseLogPollState): string {
+        const { lastPhase, nextPhase } = Transport._getReleasePhases(state.logResult);
+        if (state.running) {
+            return `${nextPhase} in progress`;
+        }
+        if (!lastPhase) {
+            return 'waiting for tp to start the export';
+        }
+        return `${lastPhase} done, waiting for ${nextPhase}`;
     }
 
     /** Polling interval while the SAP status doesn't change: starts at 3 seconds, then backs off. */
