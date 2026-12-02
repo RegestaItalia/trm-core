@@ -6,7 +6,7 @@ import { Transport } from "../../transport";
 import { TransportImportError } from "../../transport/TransportImportError";
 import { ImportTelemetry, InstallWorkflowContext } from ".";
 import { RegistryDeletionTransportUnavailableError } from "../../registry";
-import { addManualStep, addObjectsResiliently, applySuperpackage, deletePlannedTemporaryPackages, getStagingPackage, getStagingTransportLayer, isPackageApiUnsupported, lacksTrmBackendApis, logPackageApiUnsupported, releaseDeletionTransport, resetImportedTableBuffers, resetImportedTableBuffersInRollback, restoreCleanupBackups, restoreTadirAssignments, TRM_FIXED_TADIR_TRANSPORTS } from "../commons/utils";
+import { addManualStep, addObjectsResiliently, applySuperpackage, deletePlannedTemporaryPackages, getMissingTrmBackendApis, getStagingPackage, getStagingTransportLayer, isPackageApiUnsupported, lacksTrmBackendApis, logPackageApiUnsupported, releaseDeletionTransport, resetImportedTableBuffers, resetImportedTableBuffersInRollback, restoreCleanupBackups, restoreTadirAssignments, TRM_FIXED_TADIR_TRANSPORTS, TrmBackendApis } from "../commons/utils";
 import { cleanupDeletions } from "./prepareDeletion";
 import { getPackageNamespace } from "../../commons";
 import { findExistingObjects } from "./checkTransports";
@@ -370,6 +370,22 @@ async function checkImportedBackend(context: InstallWorkflowContext): Promise<vo
     }
 }
 
+/**
+ * The backend APIs missing once a trm-server/trm-rest upgrade is imported: the system then runs the imported
+ * release, which may have APIs the backend before the upgrade lacked (`context.missingBackendApis`). Only
+ * looked up when the backend before the upgrade lacked one: otherwise the imported release has them too.
+ */
+async function importedBackendApis(context: InstallWorkflowContext): Promise<{ missingBackendApis?: TrmBackendApis[] }> {
+    if (!context.missingBackendApis?.length) {
+        return context;
+    }
+    const missingBackendApis = await getMissingTrmBackendApis({
+        name: context.runtime.package.data.manifest?.name || context.rawInput.packageData.name,
+        version: context.runtime.package.data.manifest.version
+    });
+    return { missingBackendApis };
+}
+
 /** Closes and reopens a stateful connection: the next TRM API calls load the imported release. */
 async function reconnect(): Promise<void> {
     if (SystemConnector.isStateless()) {
@@ -490,7 +506,7 @@ export const importBatch: Step<InstallWorkflowContext> = {
         }
 
         // the SAP package API and the transport checks must read what tp imported, not the buffered state before
-        await resetImportedTableBuffers(context);
+        await resetImportedTableBuffers(backendUpgrade ? await importedBackendApis(context) : context);
 
         // local (`$`) SAP packages emptied by the deletion have their own deletion API
         if (context.runtime.cleanupPlan && !context.runtime.selfUpdate) {

@@ -24,6 +24,11 @@ jest.mock('../../systemConnector', () => ({
     }
 }));
 
+jest.mock('../commons/utils/trmBackend', () => ({
+    ...jest.requireActual('../commons/utils/trmBackend'),
+    getMissingTrmBackendApis: jest.fn()
+}));
+
 jest.mock('./updatePackageData', () => ({
     recordInstalledRelease: jest.fn()
 }));
@@ -57,6 +62,7 @@ import { deleteImportedEntries, importBatch } from './importBatch';
 import { cleanupCheckpoint } from './cleanupCheckpoint';
 import { prepareBackup } from './prepareBackup';
 import { recordInstalledRelease } from './updatePackageData';
+import { getMissingTrmBackendApis } from '../commons/utils/trmBackend';
 import { ClientError } from '../../client';
 
 type RegistryOutcome = 'allowed' | 'denied';
@@ -352,6 +358,44 @@ describe('importBatch rollback checkpoint', () => {
 
         expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
         expect(events).toContain('setPackageTransportLayer.1');
+    });
+
+    test('a backend upgrade from a backend without the table buffer reset API resets the buffers with the imported release', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer82'];
+        context.runtime.selfUpdate = true;
+        (getMissingTrmBackendApis as jest.Mock).mockResolvedValueOnce([]);
+
+        await importBatch.run(context);
+
+        // the imported release isn't recorded as installed yet: its version is given
+        expect(getMissingTrmBackendApis).toHaveBeenCalledWith({ name: 'test-package', version: '1.0.0' });
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
+        const reconnectAt = (SystemConnector.closeConnection as jest.Mock).mock.invocationCallOrder[0];
+        expect((getMissingTrmBackendApis as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(reconnectAt);
+        expect(Math.max(events.indexOf('resetTableBuffer.TDEVC'), events.indexOf('resetTableBuffer.TADIR'))).toBeLessThan(events.indexOf('tadirInterface.1'));
+    });
+
+    test('a backend upgrade to a release still without the table buffer reset API imports without it', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer82'];
+        context.runtime.selfUpdate = true;
+        (getMissingTrmBackendApis as jest.Mock).mockResolvedValueOnce(['trmServer82']);
+
+        await importBatch.run(context);
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
+        expect(events).toContain('tadirInterface.1');
+    });
+
+    test('a backend upgrade from a backend with every API does not look the APIs up again', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+
+        await importBatch.run(context);
+
+        expect(getMissingTrmBackendApis).not.toHaveBeenCalled();
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
     });
 
     test('a table buffer that cannot be reset after the import is an error: the other table is still reset and the import is rolled back', async () => {

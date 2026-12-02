@@ -53,11 +53,15 @@ async function installedVersion(read: () => Promise<TrmPackage>): Promise<string
 /**
  * Backend API generations ({@link TRM_BACKEND_APIS}) the installed trm-server or trm-rest predates.
  * Such a backend can only upgrade itself: the newer APIs exist only once the upgrade is imported.
+ *
+ * `imported` gives the version of a trm-server or trm-rest release that was just imported but not yet
+ * recorded as installed: it's used instead of the installed version of that package.
  */
-export async function getMissingTrmBackendApis(): Promise<TrmBackendApis[]> {
+export async function getMissingTrmBackendApis(imported?: { name: string, version: string }): Promise<TrmBackendApis[]> {
     const isOlder = (version: string | undefined, apiVersion: string | undefined) => !!apiVersion && !!version && (!valid(version) || lt(version, apiVersion));
-    const serverVersion = await installedVersion(() => SystemConnector.getTrmServerPackage());
-    const restVersion = await installedVersion(() => SystemConnector.getTrmRestPackage());
+    const importedName = imported?.name.trim().toLowerCase();
+    const serverVersion = importedName === TRM_SERVER_PACKAGE_NAME ? imported.version : await installedVersion(() => SystemConnector.getTrmServerPackage());
+    const restVersion = importedName === TRM_REST_PACKAGE_NAME ? imported.version : await installedVersion(() => SystemConnector.getTrmRestPackage());
     const missing = (Object.keys(TRM_BACKEND_APIS) as TrmBackendApis[]).filter(apis => {
         // a generation can require only one of the two
         const required: { server?: string, rest?: string } = TRM_BACKEND_APIS[apis];

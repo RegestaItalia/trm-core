@@ -45,6 +45,22 @@ describe('TRM backend generation', () => {
         await expect(getMissingTrmBackendApis()).resolves.toEqual(missing);
     });
 
+    test('the version of a just imported trm-server is used instead of the installed one', async () => {
+        (SystemConnector.getTrmServerPackage as jest.Mock).mockReset().mockResolvedValue(installed('8.1.0'));
+        (SystemConnector.getTrmRestPackage as jest.Mock).mockReset().mockResolvedValue(installed('7.1.0'));
+        await expect(getMissingTrmBackendApis({ name: 'trm-server', version: '8.2.0-rc.10' })).resolves.toEqual(['trmServer82']);
+        await expect(getMissingTrmBackendApis({ name: 'TRM-SERVER', version: '8.2.0' })).resolves.toEqual([]);
+        expect(SystemConnector.getTrmServerPackage).not.toHaveBeenCalled();
+        expect(SystemConnector.getTrmRestPackage).toHaveBeenCalled();
+    });
+
+    test('the version of a just imported trm-rest is used instead of the installed one', async () => {
+        (SystemConnector.getTrmServerPackage as jest.Mock).mockReset().mockResolvedValue(installed('8.2.0'));
+        (SystemConnector.getTrmRestPackage as jest.Mock).mockReset().mockResolvedValue(installed('7.0.0'));
+        await expect(getMissingTrmBackendApis({ name: 'trm-rest', version: '7.1.0' })).resolves.toEqual([]);
+        expect(SystemConnector.getTrmRestPackage).not.toHaveBeenCalled();
+    });
+
     test('only the listed generations are lacking, and none outside a backend upgrade', () => {
         expect(lacksTrmBackendApis({ missingBackendApis: ['trmServer8'] }, 'trmServer8')).toBe(true);
         expect(lacksTrmBackendApis({ missingBackendApis: ['trmServer8'] }, 'trmServer7')).toBe(false);
