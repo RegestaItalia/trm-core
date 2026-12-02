@@ -12,6 +12,7 @@ import { join } from "path";
 import type { InstallPackageReplacements } from "../../install";
 import { releaseDeletionTransport } from "./releaseDeletionTransport";
 import { restoreTransport } from "./restoreTransport";
+import { resetImportedTableBuffersInRollback } from "./tableBuffers";
 import { withScopedPrefix } from "./withScopedPrefix";
 import { ActionLockScope, objectLockResource } from "./actionLocks";
 import { getOwningInstallation } from "./owningInstallation";
@@ -1500,6 +1501,10 @@ export async function restoreCleanupBackups(context: PackageCleanupContext): Pro
         } catch (error) {
             firstError ||= error;
         }
+    }
+    if (context.revert.backup?.tadir || context.revert.backup?.cust) {
+        // the TADIR rows below and the staging packages deleted afterwards are read through the table buffer
+        await resetImportedTableBuffersInRollback(context, 'restoring the package assignments');
     }
     try {
         await restoreTadirAssignments(context.revert.cleanupOriginalTadir || []);

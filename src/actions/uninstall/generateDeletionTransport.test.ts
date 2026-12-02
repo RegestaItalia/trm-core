@@ -21,7 +21,8 @@ jest.mock('../../systemConnector', () => ({
         readTable: jest.fn(async () => [{ role: 'C' }]),
         addNamespace: jest.fn(),
         getDest: jest.fn(() => 'TST'),
-        deleteTmsTransport: jest.fn()
+        deleteTmsTransport: jest.fn(),
+        resetTableBuffer: jest.fn()
     }
 }));
 
@@ -105,6 +106,7 @@ describe('generateDeletionTransport', () => {
         jest.spyOn(Inquirer, 'getPrefix').mockReturnValue(undefined);
         jest.spyOn(Inquirer, 'setPrefix').mockImplementation(() => undefined as never);
         (SystemConnector.getDevclass as jest.Mock).mockResolvedValue(undefined);
+        (SystemConnector.resetTableBuffer as jest.Mock).mockReset();
         (SystemConnector.getExistingObjects as jest.Mock).mockImplementation(async objects => objects.map((o: any) => ({ ...o, devclass: 'Z_ROOT' })));
         (SystemConnector.getObjectsLocks as jest.Mock).mockResolvedValue([]);
         (SystemConnector.getSubpackages as jest.Mock).mockResolvedValue([]);
@@ -171,6 +173,46 @@ describe('generateDeletionTransport', () => {
         expect(restored.import).toHaveBeenCalledWith(false);
         expect(SystemConnector.deleteTmsTransport).toHaveBeenCalledWith(dummy.trkorr, 'TST');
         expect(SystemConnector.deleteTmsTransport).not.toHaveBeenCalledWith('DEVK9BKP', expect.anything());
+    });
+
+    test('the TDEVC and TADIR table buffers are reset after the deletion import, before the emptied packages are deleted', async () => {
+        const { ctx } = runContext([{ pgmid: 'R3TR', object: 'CLAS', objName: 'Z_CLASS' }]);
+        const order: string[] = [];
+        imported.import.mockImplementation(async (test: boolean) => { order.push(test ? 'test import' : 'import'); return 0; });
+        (SystemConnector.resetTableBuffer as jest.Mock).mockImplementation(async (tabname: string) => { order.push(`reset ${tabname}`); });
+
+        await generateDeletionTransport.run(ctx);
+
+        expect(order.slice(order.lastIndexOf('import'))).toEqual(['import', 'reset TDEVC', 'reset TADIR']);
+    });
+
+    test('a table buffer that cannot be reset after the deletion import fails the step: the rollback restores the backup', async () => {
+        const { ctx } = runContext([{ pgmid: 'R3TR', object: 'CLAS', objName: 'Z_CLASS' }]);
+        (SystemConnector.resetTableBuffer as jest.Mock).mockImplementation(async (tabname: string) => {
+            if (tabname === 'TDEVC') {
+                throw new Error('reset failed');
+            }
+        });
+
+        await expect(generateDeletionTransport.run(ctx)).rejects.toThrow('reset failed');
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledWith('TADIR');
+        expect(SystemConnector.deleteTemporaryPackage).not.toHaveBeenCalled();
+
+        const restored = { import: jest.fn().mockResolvedValue(0) };
+        (Transport.upload as jest.Mock).mockResolvedValue(restored);
+        await generateDeletionTransport.revert(ctx);
+
+        expect(restored.import).toHaveBeenCalledWith(false);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't reset the table buffers of TDEVC, TADIR before restoring the package assignments \(reset failed\)/));
+    });
+
+    test('nothing imported: the table buffers are not reset', async () => {
+        const { ctx, registry } = runContext([{ pgmid: 'R3TR', object: 'CLAS', objName: 'Z_CLASS' }]);
+        registry.delete.mockRejectedValue(new Error('registry down'));
+
+        await expect(generateDeletionTransport.run(ctx)).rejects.toThrow('registry down');
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
     });
 
     test('a failure before the import restores nothing and keeps the backup', async () => {

@@ -6,7 +6,7 @@ import { Transport } from "../../transport";
 import { TransportImportError } from "../../transport/TransportImportError";
 import { ImportTelemetry, InstallWorkflowContext } from ".";
 import { RegistryDeletionTransportUnavailableError } from "../../registry";
-import { addManualStep, addObjectsResiliently, applySuperpackage, deletePlannedTemporaryPackages, getStagingPackage, getStagingTransportLayer, isPackageApiUnsupported, lacksTrmBackendApis, logPackageApiUnsupported, releaseDeletionTransport, restoreCleanupBackups, restoreTadirAssignments, TRM_FIXED_TADIR_TRANSPORTS } from "../commons/utils";
+import { addManualStep, addObjectsResiliently, applySuperpackage, deletePlannedTemporaryPackages, getStagingPackage, getStagingTransportLayer, isPackageApiUnsupported, lacksTrmBackendApis, logPackageApiUnsupported, releaseDeletionTransport, resetImportedTableBuffers, resetImportedTableBuffersInRollback, restoreCleanupBackups, restoreTadirAssignments, TRM_FIXED_TADIR_TRANSPORTS } from "../commons/utils";
 import { cleanupDeletions } from "./prepareDeletion";
 import { getPackageNamespace } from "../../commons";
 import { findExistingObjects } from "./checkTransports";
@@ -154,36 +154,6 @@ async function stageOrphanedEntries(context: InstallWorkflowContext, entries: E0
     return [...new Set(staging.values())];
 }
 
-/** Repository tables tp imports into, read through the table buffer by the SAP package API and the transport checks. */
-const IMPORTED_BUFFERED_TABLES = ['TDEVC', 'TADIR'];
-
-/**
- * Resets the table buffers of TDEVC and TADIR after an import. Both are single record buffered: a read before
- * the import (e.g. adding a new SAP package to its transport) buffers the row as missing, and tp writes the
- * imported rows outside the application server. Until the next buffer synchronization (rdisp/bufreftime), the
- * SAP package API would then report an imported package as not existing ("Package ... does not exist"), and the
- * transport checks its objects as without a directory entry ("Object ... requires a directory entry").
- * Every table is reset; the first failure is thrown afterwards.
- */
-async function resetImportedTableBuffers(context: InstallWorkflowContext): Promise<void> {
-    if (lacksTrmBackendApis(context, 'trmServer82')) {
-        Logger.log(`Table buffers not reset after the import: the TRM backend has no API for it`, true);
-        return;
-    }
-    let firstError: unknown;
-    for (const tabname of IMPORTED_BUFFERED_TABLES) {
-        try {
-            Logger.log(`Resetting table buffer of ${tabname}`, true);
-            await SystemConnector.resetTableBuffer(tabname);
-        } catch (error) {
-            firstError ||= error;
-        }
-    }
-    if (firstError) {
-        throw firstError;
-    }
-}
-
 export async function deleteImportedEntries(context: InstallWorkflowContext): Promise<void> {
     if (context.revert.cleanupImported) {
         return;
@@ -197,11 +167,7 @@ export async function deleteImportedEntries(context: InstallWorkflowContext): Pr
     // The cleanup adds the imported objects to a transport and checks their SAP packages: both read
     // TDEVC and TADIR through the table buffer, which can still miss what the import wrote
     if (context.revert.importStarted) {
-        try {
-            await resetImportedTableBuffers(context);
-        } catch (error) {
-            Logger.warning(`Couldn't reset the table buffers of ${IMPORTED_BUFFERED_TABLES.join(', ')} before the cleanup (${error instanceof Error ? error.message : String(error)}): imported objects may not be found until the next buffer synchronization`);
-        }
+        await resetImportedTableBuffersInRollback(context, 'the cleanup');
     }
 
     let cleanupError: unknown;

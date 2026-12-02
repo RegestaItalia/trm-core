@@ -22,7 +22,8 @@ jest.mock('../../../systemConnector', () => ({
         readTable: jest.fn(async (table: string) => table === 'TCEVERS' ? [{ version: '0001' }] : table === 'TCERELE' ? [{ translayer: 'ZTST' }] : [{ role: 'C' }]),
         addNamespace: jest.fn(),
         getDest: jest.fn(() => 'TST'),
-        deleteTmsTransport: jest.fn()
+        deleteTmsTransport: jest.fn(),
+        resetTableBuffer: jest.fn()
     }
 }));
 
@@ -118,6 +119,7 @@ beforeEach(() => {
     (SystemConnector.getObjectsLocks as jest.Mock).mockResolvedValue([]);
     (SystemConnector.getNamespace as jest.Mock).mockResolvedValue(undefined);
     (SystemConnector.getDevclass as jest.Mock).mockResolvedValue(undefined);
+    (SystemConnector.resetTableBuffer as jest.Mock).mockReset();
 });
 
 afterEach(() => {
@@ -748,6 +750,47 @@ describe('cleanup revert', () => {
 
         expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('SAP package $ROOT can\'t be recreated'), { important: true });
         expect(Transport.upload).toHaveBeenCalledWith('TSTKBKP1', expect.anything());
+    });
+
+    test('the table buffers are reset after the backups are re-imported, before the TADIR rows are restored', async () => {
+        const ctx = context([]);
+        ctx.revert.backup = { tadir: { binaries: { trkorr: 'TSTKBKP1', binaries: {} } } };
+        ctx.revert.cleanupOriginalTadir = [obj('CLAS', 'Z_CLASS', 'ZROOT')];
+        (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([obj('CLAS', 'Z_CLASS', 'ZSTAGING')]);
+        const order: string[] = [];
+        (Transport.upload as jest.Mock).mockImplementation(async () => {
+            order.push('restore');
+            return { import: jest.fn().mockResolvedValue(0) };
+        });
+        (SystemConnector.resetTableBuffer as jest.Mock).mockImplementation(async (tabname: string) => { order.push(`reset ${tabname}`); });
+        (SystemConnector.tadirInterface as jest.Mock).mockImplementation(async () => { order.push('tadir'); });
+
+        await restoreCleanupBackups(ctx);
+
+        expect(order).toEqual(['restore', 'reset TDEVC', 'reset TADIR', 'tadir']);
+    });
+
+    test('a table buffer reset failing after the backups are restored only warns: the TADIR rows are still restored', async () => {
+        const ctx = context([]);
+        ctx.revert.backup = { tadir: { binaries: { trkorr: 'TSTKBKP1', binaries: {} } } };
+        ctx.revert.cleanupOriginalTadir = [obj('CLAS', 'Z_CLASS', 'ZROOT')];
+        (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([obj('CLAS', 'Z_CLASS', 'ZSTAGING')]);
+        (Transport.upload as jest.Mock).mockResolvedValue({ import: jest.fn().mockResolvedValue(0) });
+        (SystemConnector.resetTableBuffer as jest.Mock).mockRejectedValue(new Error('reset failed'));
+
+        await expect(restoreCleanupBackups(ctx)).resolves.toBeUndefined();
+
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
+        expect(SystemConnector.tadirInterface).toHaveBeenCalled();
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining("Couldn't reset the table buffers of TDEVC, TADIR"));
+    });
+
+    test('no backup to restore: the table buffers are not reset', async () => {
+        const ctx = context([]);
+
+        await restoreCleanupBackups(ctx);
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
     });
 
     test('a real error recreating a local package is thrown after the backups are restored', async () => {

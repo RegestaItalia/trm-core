@@ -6,7 +6,7 @@ import { Transport } from "../../transport";
 import { TransportImportError } from "../../transport/TransportImportError";
 import {
     backupInstalledPackage, deleteCleanupStagingPackages, deletePlannedTemporaryPackages, generateCleanupDeletions,
-    planInstalledPackageCleanup, restoreCleanupBackups, restoreTadirAssignments, revertCleanupDeletions, withScopedPrefix
+    planInstalledPackageCleanup, resetImportedTableBuffers, restoreCleanupBackups, restoreTadirAssignments, revertCleanupDeletions, withScopedPrefix
 } from "../commons/utils";
 
 /**
@@ -54,6 +54,10 @@ export const generateDeletionTransport: Step<UninstallWorkflowContext> = {
                 const rc = await deletion.import(false);
                 TransportImportError.assert(deletion.trkorr, rc, `Import of deletion transport`, deletion.lastImportMessage, context.ignoreImportErrors);
                 Logger.success(`Transport ${deletion.trkorr} imported`, true);
+            }
+            if (deletions.length > 0) {
+                // the SAP package API deletes the emptied packages: it must read what tp deleted, not the buffered state before
+                await resetImportedTableBuffers();
             }
             await deletePlannedTemporaryPackages(context, plan);
             context.output.transport = context.runtime.deletions?.tadir || context.runtime.deletions?.cust;
