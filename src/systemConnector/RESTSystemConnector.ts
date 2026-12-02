@@ -353,6 +353,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
         return this._client.refreshTransportTmsTxt(trkorr);
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        return this._client.resetTableBuffer(tabname);
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         return this._client.getDotAbapgit(devclass);
     }

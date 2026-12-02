@@ -625,6 +625,12 @@ export class RESTClient implements IClient {
         });
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        await this._axiosInstance.post('/reset_table_buffer', {
+            tabname: tabname.trim().toUpperCase()
+        });
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         const result = (await this._axiosInstance.get('/get_dot_abapgit', {
             responseType: 'arraybuffer',

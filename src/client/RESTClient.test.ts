@@ -13,6 +13,18 @@ describe('RESTClient deleteTmsTransport', () => {
     });
 });
 
+describe('RESTClient resetTableBuffer', () => {
+    it('posts the normalized table name', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const post = jest.fn().mockResolvedValue({});
+        (client as any)._axiosInstance = { post };
+
+        await client.resetTableBuffer(' tdevc ');
+
+        expect(post).toHaveBeenCalledWith('/reset_table_buffer', { tabname: 'TDEVC' });
+    });
+});
+
 describe('RESTClient deleteTemporaryPackage', () => {
     it('calls the trm-rest method that exists, otherwise the server answers METHOD_CALL_EXCEPTION', async () => {
         const client = Object.create(RESTClient.prototype) as RESTClient;

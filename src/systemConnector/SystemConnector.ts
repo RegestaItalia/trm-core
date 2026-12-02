@@ -470,6 +470,16 @@ export namespace SystemConnector {
         return systemConnector.refreshTransportTmsTxt(trkorr);
     }
 
+    /**
+     * Invalidates the table buffer of `tabname` on every application server of the system (trm-server 8.2.0,
+     * trm-rest 7.1.0): the next reads go to the database. tp writes the imported rows outside the application
+     * server, so a buffered read can return the state before an import until the next buffer synchronization.
+     */
+    export async function resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        await checkSystemConnector();
+        return systemConnector.resetTableBuffer(tabname);
+    }
+
     export async function getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         await checkSystemConnector();
         return systemConnector.getDotAbapgit(devclass);

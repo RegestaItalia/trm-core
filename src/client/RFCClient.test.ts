@@ -240,6 +240,17 @@ describe('RFCClient deleteTmsTransport', () => {
     });
 });
 
+describe('RFCClient resetTableBuffer', () => {
+    it('calls /ATRM/RESET_TABLE_BUFFER with the normalized table name', async () => {
+        const call = mockCalls({ '/ATRM/RESET_TABLE_BUFFER': () => ({}) });
+        const client = createClient(call);
+
+        await client.resetTableBuffer(' tadir ');
+
+        expect(call).toHaveBeenCalledWith('/ATRM/RESET_TABLE_BUFFER', { TABNAME: 'TADIR' }, undefined);
+    });
+});
+
 describe('RFCClient getDest', () => {
     beforeEach(() => {
         jest.clearAllMocks();

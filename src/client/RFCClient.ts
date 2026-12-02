@@ -792,6 +792,12 @@ export class RFCClient implements IClient {
         });
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        await this._call("/ATRM/RESET_TABLE_BUFFER", {
+            tabname: tabname.trim().toUpperCase()
+        });
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         const result = await this._call("/ATRM/GET_DOT_ABAPGIT", {
             devclass: devclass

@@ -19,7 +19,8 @@ jest.mock('../../systemConnector', () => ({
         createPackage: jest.fn(),
         getLogonUser: jest.fn(() => 'TESTER'),
         ping: jest.fn().mockResolvedValue('PONG'),
-        refreshTransportTmsTxt: jest.fn()
+        refreshTransportTmsTxt: jest.fn(),
+        resetTableBuffer: jest.fn()
     }
 }));
 
@@ -242,6 +243,7 @@ describe('importBatch rollback checkpoint', () => {
             tadirCall++;
             await fail(`tadirInterface.${tadirCall}`);
         });
+        jest.spyOn(SystemConnector, 'resetTableBuffer').mockImplementation(tabname => fail(`resetTableBuffer.${tabname}`));
     });
 
     async function runFailure(point: string, outcome: RegistryOutcome, failAfterStep = false): Promise<any> {
@@ -279,6 +281,8 @@ describe('importBatch rollback checkpoint', () => {
 
     const runAwaitFailures = [
         'importMultiple',
+        'resetTableBuffer.TDEVC',
+        'resetTableBuffer.TADIR',
         'closeConnection',
         'connect',
         'setPackageSuperpackage',
@@ -322,6 +326,76 @@ describe('importBatch rollback checkpoint', () => {
                 expect(events).not.toContain('restore-old-payload');
             }
         });
+    });
+
+    test('the TDEVC and TADIR table buffers are reset after the import, before the SAP package API reads them', async () => {
+        const context = makeContext(registryDelete);
+
+        await expect(execute('test', [importBatch], context)).resolves.toBeDefined();
+
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
+        const importAt = events.indexOf('importMultiple');
+        const tdevcAt = events.indexOf('resetTableBuffer.TDEVC');
+        const tadirAt = events.indexOf('resetTableBuffer.TADIR');
+        expect(importAt).toBeGreaterThanOrEqual(0);
+        expect(tdevcAt).toBeGreaterThan(importAt);
+        expect(tadirAt).toBeGreaterThan(importAt);
+        expect(Math.max(tdevcAt, tadirAt)).toBeLessThan(events.indexOf('setPackageTransportLayer.1'));
+        expect(Math.max(tdevcAt, tadirAt)).toBeLessThan(events.indexOf('tadirInterface.1'));
+    });
+
+    test('a backend upgrade without the table buffer reset API imports without it', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer82'];
+
+        await expect(execute('test', [importBatch], context)).resolves.toBeDefined();
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
+        expect(events).toContain('setPackageTransportLayer.1');
+    });
+
+    test('a table buffer that cannot be reset after the import is an error: the other table is still reset and the import is rolled back', async () => {
+        failurePoint = 'resetTableBuffer.TDEVC';
+        const context = makeContext(registryDelete);
+
+        await expect(execute('test', [importBatch], context)).rejects.toThrow('failure at resetTableBuffer.TDEVC');
+
+        expect(events.filter(event => event === 'resetTableBuffer.TADIR')).toHaveLength(2);
+        expect(SystemConnector.setPackageTransportLayer).not.toHaveBeenCalled();
+        expect(context.revert.cleanupImported).toBe(true);
+        expect(context.revert.cleanupSucceeded).toBe(true);
+    });
+
+    test('the rollback resets the table buffers before it adds the imported objects to the cleanup transport', async () => {
+        await runFailure('importMultiple', 'allowed');
+
+        const resetAt = events.indexOf('resetTableBuffer.TDEVC');
+        expect(resetAt).toBeGreaterThan(events.indexOf('importMultiple'));
+        expect(resetAt).toBeLessThan(events.indexOf('cleanup.addObjects'));
+        expect(events.indexOf('resetTableBuffer.TADIR')).toBeLessThan(events.indexOf('cleanup.addObjects'));
+    });
+
+    test('a table buffer reset that fails in the rollback is a warning: the cleanup and the restore still run', async () => {
+        jest.spyOn(SystemConnector, 'resetTableBuffer').mockImplementation(async tabname => {
+            events.push(`resetTableBuffer.${tabname}`);
+            throw new Error(`reset ${tabname} failed`);
+        });
+        const context = await runFailure('importMultiple', 'allowed');
+
+        expect(events.filter(event => event.startsWith('resetTableBuffer.'))).toEqual(['resetTableBuffer.TDEVC', 'resetTableBuffer.TADIR']);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't reset the table buffers of TDEVC, TADIR before the cleanup \(reset TDEVC failed\)/));
+        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(1);
+        expect(context.revert.cleanupSucceeded).toBe(true);
+        expect(events).toContain('restore-old-payload');
+    });
+
+    test('a rollback before the import starts does not reset the table buffers', async () => {
+        const context = makeContext(registryDelete);
+        context.revert.importStarted = false;
+
+        await deleteImportedEntries(context);
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
     });
 
     test('a transport layer that cannot be set is a warning: the other packages are set and nothing is rolled back', async () => {

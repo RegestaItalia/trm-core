@@ -19,7 +19,9 @@ export const TRM_BACKEND_APIS = {
     /** Action log (transaction /ATRM/LOG). */
     trmServer81: { server: '8.1.0', rest: '7.1.0' },
     /** System info over REST (database system and kernel release): trm-rest only. */
-    trmRest71: { rest: '7.1.0' }
+    trmRest71: { rest: '7.1.0' },
+    /** Table buffer reset (TDEVC and TADIR after an import). */
+    trmServer82: { server: '8.2.0', rest: '7.1.0' }
 } as const;
 
 export type TrmBackendApis = keyof typeof TRM_BACKEND_APIS;

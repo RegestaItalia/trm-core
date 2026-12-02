@@ -74,6 +74,7 @@ export interface ISystemConnector extends ISystemConnectorBase {
     getMessage: (data: SapMessage) => Promise<string>,
     deleteTmsTransport: (trkorr: components.TRKORR, system: components.TMSSYSNAM) => Promise<void>,
     refreshTransportTmsTxt: (trkorr: components.TRKORR) => Promise<void>,
+    resetTableBuffer: (tabname: components.TABNAME) => Promise<void>,
     getDotAbapgit: (devclass: components.DEVCLASS) => Promise<Buffer>,
     getAbapgitSource: (devclass: components.DEVCLASS) => Promise<{zip: Buffer, objects: struct.ZTY_SER_OBJ[]}>,
     getTransportEntries: (trkorr: components.TRKORR) => Promise<TransportEntries>,
