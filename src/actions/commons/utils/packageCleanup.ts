@@ -20,7 +20,7 @@ import { DeletionPreview, generateDeletion } from "./generateDeletion";
 import { dequeueTransport, protectBackupTransport } from "./importQueue";
 import { addObjectsResiliently } from "./transportObjects";
 import { lacksTrmBackendApis, TrmBackendApis } from "./trmBackend";
-import { addManualStep, isPackageApiUnsupported, logPackageApiUnsupported, StagingUnavailableError } from "./packageApiFallback";
+import { addManualStep, isPackageApiUnsupported, isStagingPackageUnavailable, logPackageApiUnsupported, StagingUnavailableError } from "./packageApiFallback";
 
 type CleanupObject = Pick<E071, 'pgmid' | 'object' | 'objName'>;
 
@@ -634,7 +634,7 @@ async function planCustomizingDeletion(context: PackageCleanupContext, target: P
         Logger.warning(`${message}:\n${list(generic)}`, { important: true });
         const { deleteGeneric } = context.rawInput.contextData?.noInquirer
             ? { deleteGeneric: false }
-            : await Inquirer.prompt({ name: 'deleteGeneric', type: 'confirm', message: `${message}. Delete ${generic.length === 1 ? 'it' : 'them'}?`, default: false });
+            : await Inquirer.prompt({ name: 'deleteGeneric', type: 'confirm', message: `${message}. Delete ${generic.length === 1 ? 'it' : 'them'}?`, default: false, details: { text: list(generic) } });
         if (!deleteGeneric) {
             Logger.warning(`Keeping ${generic.length} generic customizing ${generic.length === 1 ? 'entry' : 'entries'}.`, { important: true });
             excluded.push(...generic);
@@ -645,7 +645,7 @@ async function planCustomizingDeletion(context: PackageCleanupContext, target: P
         Logger.warning(`${message}:\n${list(specific)}`, { important: true });
         const { deleteCustomizing } = context.rawInput.contextData?.noInquirer
             ? { deleteCustomizing: true }
-            : await Inquirer.prompt({ name: 'deleteCustomizing', type: 'confirm', message: `${message}. Delete ${specific.length === 1 ? 'it' : 'them'}?`, default: true });
+            : await Inquirer.prompt({ name: 'deleteCustomizing', type: 'confirm', message: `${message}. Delete ${specific.length === 1 ? 'it' : 'them'}?`, default: true, details: { text: list(specific) } });
         if (!deleteCustomizing) {
             Logger.warning(`Keeping ${specific.length} customizing ${specific.length === 1 ? 'row' : 'rows'}.`, { important: true });
             excluded.push(...specific);
@@ -753,7 +753,7 @@ export async function createStagingPackage(context: Pick<PackageCleanupContext, 
         });
     } catch (error) {
         // not created: nothing to delete, and no staging package to list in the deletion preview
-        if (isPackageApiUnsupported(error) && !(await SystemConnector.getDevclass(stagingDevclass).catch(() => true))) {
+        if (isStagingPackageUnavailable(error) && !(await SystemConnector.getDevclass(stagingDevclass).catch(() => true))) {
             context.revert.stagingPackages = context.revert.stagingPackages.filter(devclass => devclass !== stagingDevclass);
         }
         throw error;
@@ -774,7 +774,7 @@ export async function createStagingPackage(context: Pick<PackageCleanupContext, 
  * A backend older than trm-server 7.0.0 (a trm-server/trm-rest upgrade) has no fallback for TO 124: a missing
  * namespace is imported temporarily, and its objects are staged in a package of the namespace.
  *
- * Throws {@link StagingUnavailableError} when the SAP package API is unsupported on this release.
+ * Throws {@link StagingUnavailableError} when no transportable package can be created on this release.
  */
 export async function getStagingPackage(context: Pick<PackageCleanupContext, 'revert' | 'runtime' | 'missingBackendApis'>, staging: Map<string, string>, namespace: string, transportLayer: string): Promise<string> {
     const key = normalize(namespace || '');
@@ -796,7 +796,7 @@ export async function getStagingPackage(context: Pick<PackageCleanupContext, 're
         try {
             devclass = await createStagingPackage(context, key, transportLayer);
         } catch (error) {
-            throw isPackageApiUnsupported(error) ? new StagingUnavailableError(key, error) : error;
+            throw isStagingPackageUnavailable(error) ? new StagingUnavailableError(key, error) : error;
         }
         staging.set(key, devclass);
         return devclass;
@@ -813,7 +813,7 @@ export async function getStagingPackage(context: Pick<PackageCleanupContext, 're
         try {
             devclass = staging.get('') || await createStagingPackage(context, '', transportLayer);
         } catch (error) {
-            throw isPackageApiUnsupported(error) ? new StagingUnavailableError(key, error) : error;
+            throw isStagingPackageUnavailable(error) ? new StagingUnavailableError(key, error) : error;
         }
         staging.set('', devclass);
     }
@@ -961,7 +961,8 @@ export async function planInstalledPackageCleanup(context: PackageCleanupContext
                         name: 'deleteExtraObjects',
                         type: 'confirm',
                         message: `${extraObjectsMessage}. Continue?`,
-                        default: true
+                        default: true,
+                        details: { text: extraObjectsList.join('\n') }
                     });
                 if (!deleteExtraObjects) {
                     // backed up anyway (they are in the installation's packages), never deleted
@@ -1057,7 +1058,8 @@ export async function planInstalledPackageCleanup(context: PackageCleanupContext
                     name: 'deleteMovedObjects',
                     type: 'confirm',
                     message: `Delete ${movedObjects.length} installed objects moved outside this installation too?`,
-                    default: false
+                    default: false,
+                    details: { text: movedObjects.map(object => `${object.pgmid} ${object.object} ${object.objName} (now in SAP package ${object.devclass})`).join('\n') }
                 });
             if (!deleteMovedObjects) {
                 movedObjects.forEach(object => movedKeys.add(objectKey(object)));
@@ -1205,7 +1207,8 @@ async function keepLocalObjects(context: PackageCleanupContext, plan: CleanupPla
             name: 'keepLocal',
             type: 'confirm',
             message: `${leftovers.length} objects of ${labels.packageName} ${labels.version} in local SAP packages ${packages} can't be deleted: the SAP package API can't create the transportable package needed to back them up. Continue and keep them?`,
-            default: true
+            default: true,
+            details: { text: leftovers.map(object => `${object.pgmid} ${object.object} ${object.objName} (${object.devclass})`).join('\n') }
         });
         if (!keepLocal) {
             throw new Error(`Aborted: ${leftovers.length} objects of ${labels.packageName} ${labels.version} in local SAP packages can't be deleted.`);
@@ -1264,7 +1267,7 @@ export async function backupInstalledPackage(context: PackageCleanupContext, pla
                 if (!(error instanceof StagingUnavailableError)) {
                     throw error;
                 }
-                logPackageApiUnsupported(error.message, error.cause);
+                Logger.log(`${error.message} (${error.cause instanceof Error ? error.cause.message : String(error.cause)})`, true);
                 keptNamespaces.add(normalize(namespace));
                 kept.push(...staged);
             }

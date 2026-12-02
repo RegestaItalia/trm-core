@@ -191,6 +191,8 @@ describe('planInstalledPackageCleanup', () => {
         const plan = await planInstalledPackageCleanup(context(shipped, { noInquirer: false }), target(shipped, { keptDevclasses: ['ZROOT', 'ZSUB'] }));
 
         expect(prompt).toHaveBeenCalledTimes(1);
+        // UI clients list the objects with the question: the CLI only logs them
+        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ details: { text: 'R3TR PROG ZLOCAL_A\nR3TR PROG ZLOCAL_B' } }));
         expect(keys(plan.excludeObjects)).toEqual(['PROG ZLOCAL_A', 'PROG ZLOCAL_B']);
         expect(plan.previewObjects).toEqual([]);
     });
@@ -541,7 +543,8 @@ describe('backupInstalledPackage when the SAP package API is unsupported', () =>
 
     test.each([
         ['DYN_CALL_PARAM_NOT_FOUND', unsupported()],
-        ['an exception without a message', new ClientError('TRM_RFC_EXCEPTION', { class: '', no: '000' }, ' Type:E Number:000', '/ATRM/CREATE_PACKAGE')]
+        ['an exception without a message', new ClientError('TRM_RFC_EXCEPTION', { class: '', no: '000' }, ' Type:E Number:000', '/ATRM/CREATE_PACKAGE')],
+        ['no task to record the package (TK 599)', new ClientError('TRM_RFC_EXCEPTION', { class: 'TK', no: '599' }, 'No task for editing objects can be determined', '/ATRM/CREATE_PACKAGE')]
     ])('%s: local objects stay in their packages, neither backed up nor moved, and the action goes on', async (_label, error) => {
         const tadir = new MockTransport('TSTKBKP1');
         (Transport.createToc as jest.Mock).mockResolvedValueOnce(tadir);
