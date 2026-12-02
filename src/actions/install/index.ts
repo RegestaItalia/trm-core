@@ -340,7 +340,9 @@ type WorkflowRuntime = {
     /** Objects of a local installation kept in their packages on upgrade: see PackageCleanupContext. */
     cleanupKeptLocal?: TADIR[],
     /** Changes left to do by hand, listed in the summary (see addManualStep). */
-    manualSteps?: string[]
+    manualSteps?: string[],
+    /** Post activities that failed: they don't fail the install, the summary lists them (see executePostActivities). */
+    failedPostActivities?: string[]
 }
 
 
@@ -605,6 +607,7 @@ function logInstallSummary(context: InstallWorkflowContext, succeeded: boolean, 
         imported: succeeded ? [transports.devc?.instance, transports.tadir?.instance, transports.lang?.instance, ...(transports.cust || []).map(cust => cust.instance)] : [],
         deletions: succeeded ? [context.runtime.deletions?.tadir, context.runtime.deletions?.cust] : [],
         manualSteps: succeeded ? context.runtime.manualSteps : undefined,
+        failedPostActivities: succeeded ? context.runtime.failedPostActivities : undefined,
         landscape: succeeded ? {
             transport: context.output?.transport,
             targetSystem: context.rawInput.installData?.landscapeTransport?.targetSystem,
