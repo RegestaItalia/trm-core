@@ -417,6 +417,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
         return this._client.getTransportTargets();
     }
 
+    public async getClient(): Promise<struct.T000> {
+        return this._client.getClient();
+    }
+
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {
         return this._client.getTransportLayers(target);
     }

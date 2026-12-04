@@ -23,7 +23,8 @@ jest.mock('../../../systemConnector', () => ({
         addNamespace: jest.fn(),
         getDest: jest.fn(() => 'TST'),
         deleteTmsTransport: jest.fn(),
-        resetTableBuffer: jest.fn()
+        resetTableBuffer: jest.fn(),
+        getClient: jest.fn()
     }
 }));
 
@@ -107,6 +108,7 @@ const keys = (list: any[]) => list.map(o => `${o.object} ${o.objName}`).sort();
 
 beforeEach(() => {
     jest.clearAllMocks();
+    (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '100', cccoractiv: '1' });
     MockTransport.existing = new Set();
     MockTransport.customizingKeys = {};
     for (const method of ['loading', 'log', 'info', 'warning', 'error', 'success'] as const) {
@@ -333,6 +335,50 @@ describe('planInstalledPackageCleanup', () => {
 
             expect(plan.customizingSources).toEqual([]);
             expect(plan.previewKeys).toEqual([]);
+            expect(SystemConnector.getClient).not.toHaveBeenCalled();
+        });
+
+        describe('in a client without transports', () => {
+            beforeEach(() => {
+                (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '001', cccoractiv: '3' });
+                MockTransport.customizingKeys.TSTKCUST1 = [{ table: 'ZCONF', tabkey: '100A' }];
+            });
+
+            test('the user can continue keeping the installed customizing, still recorded on the installation', async () => {
+                const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValueOnce({ continueWithoutCust: true } as any);
+
+                const plan = await planInstalledPackageCleanup(custContext(false), target());
+
+                expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
+                    message: `Customizing available but not allowed on TST client 001, do you want to continue anyway? (customizing won't be deleted)`,
+                    default: false
+                }));
+                expect(plan.customizingSources).toEqual([]);
+                expect(plan.previewKeys).toEqual([]);
+                expect(plan.retainedCustomizingSources).toEqual(['TSTKCUST1']);
+            });
+
+            test('the action is aborted when the user does not continue', async () => {
+                jest.spyOn(Inquirer, 'prompt').mockResolvedValueOnce({ continueWithoutCust: false } as any);
+
+                await expect(planInstalledPackageCleanup(custContext(false), target([], { actionName: 'Uninstall' }))).rejects.toThrow('Uninstall aborted.');
+            });
+
+            test('without prompts the action is aborted', async () => {
+                const prompt = jest.spyOn(Inquirer, 'prompt');
+
+                await expect(planInstalledPackageCleanup(custContext(), target())).rejects.toThrow('Customizing available but not allowed on TST client 001');
+                expect(prompt).not.toHaveBeenCalled();
+            });
+
+            test('the client is not checked without installed customizing', async () => {
+                MockTransport.existing.clear();
+                system({ ZROOT: [] });
+
+                await planInstalledPackageCleanup(context([], { noInquirer: true }), target());
+
+                expect(SystemConnector.getClient).not.toHaveBeenCalled();
+            });
         });
     });
 });

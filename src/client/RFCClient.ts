@@ -970,6 +970,14 @@ export class RFCClient implements IClient {
         return result['targets'];
     }
 
+    public async getClient(): Promise<struct.T000> {
+        const result = await this._call("/ATRM/GET_CLIENT");
+        return {
+            mandt: result['client'],
+            cccoractiv: result['cccoractiv'] || ''
+        };
+    }
+
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {
         const result = await this._call("/ATRM/GET_TRANSPORT_LAYERS", {
             target: target.trim().toUpperCase()

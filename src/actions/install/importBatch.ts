@@ -154,6 +154,33 @@ async function stageOrphanedEntries(context: InstallWorkflowContext, entries: E0
     return [...new Set(staging.values())];
 }
 
+/**
+ * Replaces the rollback cleanup transport with a new one holding only the workbench entries. The previous one
+ * is deleted when possible: left behind it is an unreleased transport of copies, harmless, and the new one is
+ * still created. Entries SAP refuses were already reported when they were first added.
+ */
+async function recreateCleanupTransport(context: InstallWorkflowContext, entries: Pick<E071, 'pgmid' | 'object' | 'objName'>[]): Promise<Transport> {
+    const previous = context.revert.cleanupTransport;
+    Logger.log(`Recreating cleanup transport ${previous.trkorr} without customizing`, true);
+    try {
+        if (await previous.canBeDeleted()) {
+            await previous.delete();
+        }
+    } catch (error) {
+        Logger.warning(`Could not delete cleanup transport ${previous.trkorr}, delete it manually: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    context.revert.cleanupTransport = undefined;
+    const cleanupTransport = await Transport.createToc({
+        text: `@X1@TRM (DELE) ${context.rawInput.packageData.name} ${context.runtime.package.data.manifest.version}`,
+        target: SystemConnector.getDest()
+    });
+    context.revert.cleanupTransport = cleanupTransport;
+    if (entries.length > 0) {
+        await addObjectsResiliently(cleanupTransport, entries);
+    }
+    return cleanupTransport;
+}
+
 export async function deleteImportedEntries(context: InstallWorkflowContext): Promise<void> {
     if (context.revert.cleanupImported) {
         return;
@@ -182,7 +209,7 @@ export async function deleteImportedEntries(context: InstallWorkflowContext): Pr
                     target: SystemConnector.getDest()
                 });
             }
-            const cleanupTransport = context.revert.cleanupTransport;
+            let cleanupTransport = context.revert.cleanupTransport;
             for (const stagingPackage of entries.length > 0 ? await stageOrphanedEntries(context, entries) : []) {
                 entries.push({ pgmid: 'R3TR', object: 'DEVC', objName: stagingPackage });
             }
@@ -197,6 +224,8 @@ export async function deleteImportedEntries(context: InstallWorkflowContext): Pr
             // The copy keeps the E071K keys and OBJFUNC K: the registry turns the imported
             // customizing into deletions by key. Added as plain entries, it would request the
             // deletion of the whole table object.
+            const copiedCustomizing: Transport[] = [];
+            let customizingCopyFailed = false;
             for (const transport of customizing) {
                 try {
                     if (!(await transport.getE070())) {
@@ -205,10 +234,22 @@ export async function deleteImportedEntries(context: InstallWorkflowContext): Pr
                     }
                     Logger.loading(`Including customizing from transport ${transport.trkorr}...`, true);
                     await cleanupTransport.addObjectsFromTransport(transport.trkorr);
+                    copiedCustomizing.push(transport);
                 } catch (error) {
                     Logger.warning(`Could not add customizing of transport ${transport.trkorr} to the cleanup transport - it may need manual cleanup: ${error instanceof Error ? error.message : String(error)}`);
+                    customizingCopyFailed = true;
                     workbenchSucceeded = false;
                     cleanupError ||= error;
+                }
+            }
+            // A failed copy can leave what it copied in the transport: SAP writes the entries before the
+            // sort that fails (e.g. "You cannot transport client-specific objects" in a client without
+            // transports), and every later sort of the transport fails the same way. The cleanup starts over
+            // in a new transport without the customizing, so the imported objects are still deleted.
+            if (customizingCopyFailed) {
+                cleanupTransport = await recreateCleanupTransport(context, entries);
+                for (const transport of copiedCustomizing) {
+                    Logger.warning(`Customizing of transport ${transport.trkorr} is not cleaned up either - it may need manual cleanup`);
                 }
             }
             await cleanupTransport.removeComments();

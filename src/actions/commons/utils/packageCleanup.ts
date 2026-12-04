@@ -21,6 +21,7 @@ import { DeletionPreview, generateDeletion } from "./generateDeletion";
 import { dequeueTransport, protectBackupTransport } from "./importQueue";
 import { addObjectsResiliently } from "./transportObjects";
 import { lacksTrmBackendApis, TrmBackendApis } from "./trmBackend";
+import { continueWithoutCustomizing } from "./clientTransports";
 import { addManualStep, isPackageApiUnsupported, isStagingPackageUnavailable, logPackageApiUnsupported, StagingUnavailableError } from "./packageApiFallback";
 
 type CleanupObject = Pick<E071, 'pgmid' | 'object' | 'objName'>;
@@ -549,7 +550,11 @@ export async function restoreTadirAssignments(originals: TADIR[]): Promise<void>
  * Customizing transports of the installed release whose rows may be deleted. Only transports
  * recorded at install time and still on the system count.
  */
-async function getCustomizingSources(context: PackageCleanupContext, target: PackageCleanupTarget): Promise<string[]> {
+/**
+ * Installed customizing transports whose rows are deleted (`sources`), and those kept because the client
+ * doesn't allow transports (`retained`): the installation still owns their rows.
+ */
+async function getCustomizingSources(context: PackageCleanupContext, target: PackageCleanupTarget): Promise<{ sources: string[], retained: string[] }> {
     const sources: string[] = [];
     for (const transport of context.runtime.previousInstallTransports || []) {
         if (normalize(transport.trmType || '') !== TrmTransportIdentifier.CUST) {
@@ -563,9 +568,20 @@ async function getCustomizingSources(context: PackageCleanupContext, target: Pac
     }
     if (sources.length > 0 && target.keepCustomizing) {
         Logger.warning(`Keeping customizing of ${sources.length} transports (${sources.join(', ')}).`, { important: true });
-        return [];
+        return { sources: [], retained: [] };
     }
-    return sources;
+    // Deleting customizing copies it into the backup and the deletion transports: not in a client without transports
+    if (sources.length > 0 && await continueWithoutCustomizing(context, {
+        ask: !context.rawInput.contextData?.noInquirer,
+        consequence: 'the customizing of the installed release can be neither backed up nor deleted',
+        outcome: `customizing won't be deleted`,
+        hint: `${target.actionName} from a client that allows transports.`,
+        abortMessage: `${target.actionName} aborted.`
+    })) {
+        Logger.warning(`Keeping customizing of ${sources.length} transports (${sources.join(', ')}): delete it manually if needed.`, { important: true });
+        return { sources: [], retained: sources };
+    }
+    return { sources, retained: [] };
 }
 
 function rowKey(table: string, tabkey: string): string {
@@ -1068,7 +1084,7 @@ export async function planInstalledPackageCleanup(context: PackageCleanupContext
             }
         }
 
-        const customizingSources = await getCustomizingSources(context, target);
+        const { sources: customizingSources, retained: clientRetainedSources } = await getCustomizingSources(context, target);
         const customizing = customizingSources.length > 0
             ? await planCustomizingDeletion(context, target, customizingSources)
             : { previewKeys: [], excludeKeys: [], retainedSources: [] };
@@ -1148,7 +1164,7 @@ export async function planInstalledPackageCleanup(context: PackageCleanupContext
             customizingSources,
             excludeKeys: customizing.excludeKeys,
             previewKeys: customizing.previewKeys,
-            retainedCustomizingSources: customizing.retainedSources,
+            retainedCustomizingSources: [...customizing.retainedSources, ...clientRetainedSources],
             temporaryPackages,
             needsStaging: normalize(installed.getDevclass() || '').startsWith('$')
         };

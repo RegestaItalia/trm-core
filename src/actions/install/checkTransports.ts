@@ -6,7 +6,7 @@ import { Inquirer } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
 import { E071, TADIR, TDEVC, TransportEntries } from "../../client";
 import { adjustTrmServerRestDevclass, getPackageHierarchy, progressBar } from "../../commons";
-import { getOwningInstallation, logObjectsLocks, TRM_FIXED_TADIR_TRANSPORTS } from "../commons/utils";
+import { continueWithoutCustomizing, getOwningInstallation, logObjectsLocks, TRM_FIXED_TADIR_TRANSPORTS } from "../commons/utils";
 import { TrmPackage } from "../../trmPackage";
 import { createHash } from "crypto";
 
@@ -103,6 +103,29 @@ export function existenceCheckObjects(tadir: TADIR[]): TADIR[] {
     return tadir.filter(o => !(o.pgmid.trim().toUpperCase() === 'R3TR' && o.object.trim().toUpperCase() === 'DEVC'));
 }
 
+/**
+ * Checks that the release customizing can be imported: the client must allow transports. When it doesn't,
+ * the user can continue without it, which also keeps the customizing of the installed release (as with
+ * `noCust`), or abort; without prompts, or when customizing import was requested (`noCust` false), the
+ * install is aborted.
+ */
+async function canImportCustomizing(context: InstallWorkflowContext): Promise<boolean> {
+    const withoutCustomizing = await continueWithoutCustomizing(context, {
+        ask: !context.rawInput.contextData.noInquirer && context.rawInput.installData.import.noCust !== false,
+        consequence: 'the customizing could be neither added to the landscape transport nor removed by a rollback',
+        outcome: `customizing won't be imported`,
+        hint: 'Install without customizing, or from a client that allows transports.',
+        abortMessage: 'Install aborted.'
+    });
+    if (!withoutCustomizing) {
+        return true;
+    }
+    Logger.info(`Customizing of ${context.rawInput.packageData.name} won't be imported${context.runtime.update ? ', the installed customizing is kept' : ''}`);
+    // as if installed without customizing: an update keeps the installed customizing, which can't be deleted either
+    context.rawInput.installData.import.noCust = true;
+    return false;
+}
+
 /** Labels a customizing transport by number, so transports with the same description can be told apart. */
 function custLabel(transport: { trkorr: string, description?: string }): string {
     return transport.description ? `${transport.trkorr} "${transport.description}"` : transport.trkorr;
@@ -163,7 +186,10 @@ export const checkTransports: Step<InstallWorkflowContext> = {
         //2- fill cust import
         const custTransports = context.runtime.package.data.transports.filter(o => o.type === TrmTransportIdentifier.CUST);
         let skippedCust: string[] = [];
-        if (context.rawInput.installData.import.noCust === undefined) {
+        const custNotAllowed = custTransports.length > 0 && !context.rawInput.installData.import.noCust && !(await canImportCustomizing(context));
+        if (custNotAllowed) {
+            skippedCust = custTransports.map(o => o.trkorr);
+        } else if (context.rawInput.installData.import.noCust === undefined) {
             if (!context.rawInput.contextData.noInquirer && Inquirer.isUi()) {
                 if (custTransports.length > 0) {
                     const importCust: string[] = (await Inquirer.prompt({

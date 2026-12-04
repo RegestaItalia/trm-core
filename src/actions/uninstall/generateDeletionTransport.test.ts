@@ -22,7 +22,8 @@ jest.mock('../../systemConnector', () => ({
         addNamespace: jest.fn(),
         getDest: jest.fn(() => 'TST'),
         deleteTmsTransport: jest.fn(),
-        resetTableBuffer: jest.fn()
+        resetTableBuffer: jest.fn(),
+        getClient: jest.fn(async () => ({ mandt: '100', cccoractiv: '1' }))
     }
 }));
 

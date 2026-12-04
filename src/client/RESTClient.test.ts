@@ -103,6 +103,18 @@ describe('RESTClient getTransportLayers', () => {
     });
 });
 
+describe('RESTClient getClient', () => {
+    it('reads the client of the REST system, which creates and changes the transports', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const get = jest.fn().mockResolvedValue({ data: { client: '001', cccoractiv: '3' } });
+        (client as any)._axiosInstance = { get };
+
+        await expect(client.getClient()).resolves.toEqual({ mandt: '001', cccoractiv: '3' });
+
+        expect(get).toHaveBeenCalledWith('/get_client');
+    });
+});
+
 describe('RESTClient action log', () => {
     it('posts the action log to the trm-rest methods with the RFC field names', async () => {
         const client = Object.create(RESTClient.prototype) as RESTClient;

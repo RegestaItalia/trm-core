@@ -6,7 +6,8 @@ jest.mock('../../systemConnector', () => ({
         getSupportedBulk: jest.fn(() => ({ getTransportObjects: false, getExistingObjects: false })),
         getExistingObjects: jest.fn(),
         getSubpackages: jest.fn(),
-        getDevclass: jest.fn()
+        getDevclass: jest.fn(),
+        getClient: jest.fn(async () => ({ mandt: '100', cccoractiv: '1' }))
     }
 }));
 
@@ -664,5 +665,131 @@ describe('check-transports translation and customizing import options', () => {
         expect(importAll.runtime.transports.lang.binaries.trkorr).toEqual('LANG1');
         expect(importAll.runtime.transports.cust.map(o => o.binaries.trkorr)).toEqual(['CUST1', 'CUST2']);
         expect(prompt).not.toHaveBeenCalled();
+    });
+});
+
+describe('check-transports customizing in a client without transports', () => {
+    function context(noInquirer: boolean, importOptions: { noCust?: boolean } = {}, withCust = true, missingBackendApis: string[] = []) {
+        const entries = {
+            DEVC1: { tdevc: [{ devclass: 'ZROOT', parentcl: '' }] },
+            TADIR1: {
+                e071: [{ pgmid: 'R3TR', object: 'CLAS', objName: 'ZCL_NEW' }],
+                tadir: [{ pgmid: 'R3TR', object: 'CLAS', objName: 'ZCL_NEW', devclass: 'ZROOT' }]
+            },
+            CUST1: { e071: [] },
+            CUST2: { e071: [] }
+        };
+        return {
+            missingBackendApis,
+            rawInput: {
+                packageData: {
+                    name: 'pkg',
+                    registry: { transportEntries: jest.fn(async (_name, _version, trkorr) => entries[trkorr]) }
+                },
+                contextData: { noInquirer, systemPackages: [] },
+                installData: {
+                    import: { noLang: true, ...importOptions },
+                    checks: {}
+                }
+            },
+            runtime: {
+                isLocal: false,
+                isTrmServer: false,
+                isTrmRest: false,
+                update: undefined,
+                package: {
+                    data: {
+                        manifest: { name: 'pkg', version: '1.0.0' },
+                        transports: [
+                            { trkorr: 'DEVC1', type: 'DEVC' },
+                            { trkorr: 'TADIR1', type: 'TADIR' },
+                            ...(withCust ? [
+                                { trkorr: 'CUST1', type: 'CUST', description: 'First' },
+                                { trkorr: 'CUST2', type: 'CUST', description: 'Second' }
+                            ] : [])
+                        ]
+                    }
+                },
+                transports: { cust: [] },
+                transportEntries: { tdevct: [] }
+            }
+        } as any;
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        for (const method of ['loading', 'log', 'warning', 'error', 'info'] as const) {
+            jest.spyOn(Logger, method).mockImplementation(() => undefined as never);
+        }
+        jest.spyOn(Inquirer, 'isUi').mockReturnValue(false);
+        (SystemConnector.getObjectsLocks as jest.Mock).mockResolvedValue([]);
+        (SystemConnector.getObjectsList as jest.Mock).mockResolvedValue([{ pgmid: 'R3TR', object: 'CLAS' }]);
+        (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([]);
+        (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '001', cccoractiv: '3' });
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test('the user can continue without the customizing', async () => {
+        const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ continueWithoutCust: true });
+        const ctx = context(false);
+        await checkTransports.run(ctx);
+        expect(SystemConnector.getClient).toHaveBeenCalledTimes(1);
+        expect(prompt).toHaveBeenCalledTimes(1);
+        const question = prompt.mock.calls[0][0] as any;
+        expect(question.message).toEqual(`Customizing available but not allowed on TST client 001, do you want to continue anyway? (customizing won't be imported)`);
+        expect(question.default).toBe(false);
+        expect(ctx.runtime.transports.cust).toEqual([]);
+        expect(ctx.runtime.skippedCust).toEqual(['CUST1', 'CUST2']);
+        expect(ctx.rawInput.packageData.registry.transportEntries).not.toHaveBeenCalledWith('pkg', '1.0.0', 'CUST1');
+        // as without customizing import: an update keeps the installed customizing, which can't be deleted either
+        expect(ctx.rawInput.installData.import.noCust).toBe(true);
+    });
+
+    test('the install is aborted when the user does not continue', async () => {
+        jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ continueWithoutCust: false });
+        await expect(checkTransports.run(context(false))).rejects.toThrow('Install aborted.');
+        expect(SystemConnector.getObjectsLocks).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['without prompts', true, {}],
+        ['when customizing import is requested', false, { noCust: false }]
+    ])('the install is aborted %s', async (_label, noInquirer, importOptions) => {
+        const prompt = jest.spyOn(Inquirer, 'prompt');
+        await expect(checkTransports.run(context(noInquirer, importOptions))).rejects.toThrow('Customizing available but not allowed on TST client 001');
+        expect(prompt).not.toHaveBeenCalled();
+    });
+
+    test('the client is not checked when customizing is skipped or the release has none', async () => {
+        const prompt = jest.spyOn(Inquirer, 'prompt');
+        const skipped = context(false, { noCust: true });
+        await checkTransports.run(skipped);
+        expect(skipped.runtime.skippedCust).toEqual(['CUST1', 'CUST2']);
+        await checkTransports.run(context(false, {}, false));
+        expect(SystemConnector.getClient).not.toHaveBeenCalled();
+        expect(prompt).not.toHaveBeenCalled();
+    });
+
+    test.each(['', '1', '2'])('customizing is imported when the client setting is "%s"', async cccoractiv => {
+        (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '001', cccoractiv });
+        const ctx = context(true);
+        await checkTransports.run(ctx);
+        expect(ctx.runtime.transports.cust.map(o => o.binaries.trkorr)).toEqual(['CUST1', 'CUST2']);
+        expect(ctx.runtime.skippedCust).toEqual([]);
+    });
+
+    test('a trm-server/trm-rest upgrade from a backend without the client API is not checked', async () => {
+        const ctx = context(true, {}, true, ['trmRest72']);
+        await checkTransports.run(ctx);
+        expect(SystemConnector.getClient).not.toHaveBeenCalled();
+        expect(ctx.runtime.transports.cust.map(o => o.binaries.trkorr)).toEqual(['CUST1', 'CUST2']);
+    });
+
+    test('any other install fails when the client API is missing', async () => {
+        (SystemConnector.getClient as jest.Mock).mockRejectedValue(new Error('Function module /ATRM/GET_CLIENT not found'));
+        await expect(checkTransports.run(context(true))).rejects.toThrow('/ATRM/GET_CLIENT');
     });
 });

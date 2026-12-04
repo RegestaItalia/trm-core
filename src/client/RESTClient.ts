@@ -814,6 +814,15 @@ export class RESTClient implements IClient {
         return result.targets;
     }
 
+    /** The client of the system the REST service runs on, not of the RFC destination: transports are created and changed there. */
+    public async getClient(): Promise<struct.T000> {
+        const result = (await this._axiosInstance.get('/get_client')).data;
+        return {
+            mandt: result.client,
+            cccoractiv: result.cccoractiv || ''
+        };
+    }
+
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {
         const result = (await this._axiosInstance.get('/get_transport_layers', {
             data: {

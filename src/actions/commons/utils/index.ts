@@ -19,3 +19,4 @@ export * from "./packageApiFallback";
 export * from "./superpackage";
 export * from "./packageDataWrites";
 export * from "./tableBuffers";
+export * from "./clientTransports";

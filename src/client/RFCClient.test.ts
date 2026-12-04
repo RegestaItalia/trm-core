@@ -432,6 +432,23 @@ describe('RFCClient getTransportLayers', () => {
     });
 });
 
+describe('RFCClient getClient', () => {
+    it('returns the client the backend works in, with its transport setting', async () => {
+        const call = mockCalls({ '/ATRM/GET_CLIENT': () => ({ CLIENT: '001', CCCORACTIV: '3' }) });
+        const client = createClient(call);
+
+        await expect(client.getClient()).resolves.toEqual({ mandt: '001', cccoractiv: '3' });
+
+        expect(call).toHaveBeenCalledWith('/ATRM/GET_CLIENT', {}, undefined);
+    });
+
+    it('returns an empty setting for automatic recording', async () => {
+        const client = createClient(mockCalls({ '/ATRM/GET_CLIENT': () => ({ CLIENT: '100', CCCORACTIV: '' }) }));
+
+        await expect(client.getClient()).resolves.toEqual({ mandt: '100', cccoractiv: '' });
+    });
+});
+
 describe('RFCClient action log', () => {
     it('calls the action log function modules with the REST field names', async () => {
         const client = new RFCClient({}, 'EN');

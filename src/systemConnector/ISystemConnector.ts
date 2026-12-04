@@ -87,7 +87,8 @@ export interface ISystemConnector extends ISystemConnectorBase {
     getTransportImportStatus: (trkorr: components.TRKORR, system: components.TMSSYSNAM) => Promise<struct.TPSTAT>,
     getObjectsLocks: (objects: struct.TADIR_KEY[]) => Promise<struct.ZTRM_OBJ_LOCK[]>,
     updateTrmPackageData: (data: TrmPackageUpdateData) => Promise<void>,
-    getTransportTargets:() => Promise<components.TARSYSTEM[]>
+    getTransportTargets:() => Promise<components.TARSYSTEM[]>,
+    getClient: () => Promise<struct.T000>
     getTransportLayers: (target: components.TARSYSTEM) => Promise<components.DEVLAYER[]>,
     acquireActionLocks: (keys: ActionLockKey[], ownerToken: string, actionName: string) => Promise<void>,
     releaseActionLocks: (keys: ActionLockKey[], ownerToken: string) => Promise<void>,

@@ -416,6 +416,12 @@ export namespace SystemConnector {
         return systemConnector.getFunctionModule(func);
     }
 
+    /** Client the backend works in (where transports are created and changed), with its change and transport setting. */
+    export async function getClient(): Promise<struct.T000> {
+        await checkSystemConnector();
+        return systemConnector.getClient();
+    }
+
     export async function getTransportObjectsBulk(trkorr: components.TRKORR): Promise<struct.TADIR[]> {
         await checkSystemConnector();
         return systemConnector.getTransportObjectsBulk(trkorr);

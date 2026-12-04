@@ -20,21 +20,22 @@ describe('TRM backend generation', () => {
     });
 
     test.each([
-        ['6.4.1', '5.0.0', ['trmServer7', 'trmServer8', 'trmServer81', 'trmRest71', 'trmServer82']],
-        ['7.0.0', '5.0.0', ['trmServer7', 'trmServer8', 'trmServer81', 'trmRest71', 'trmServer82']],
-        ['6.4.1', undefined, ['trmServer7', 'trmServer8', 'trmServer81', 'trmServer82']],
-        ['7.0.1', '6.0.0', ['trmServer8', 'trmServer81', 'trmRest71', 'trmServer82']],
-        ['7.0.1', undefined, ['trmServer8', 'trmServer81', 'trmServer82']],
-        ['8.0.0', '6.0.0', ['trmServer8', 'trmServer81', 'trmRest71', 'trmServer82']],
-        ['8.0.0', '7.0.0', ['trmServer81', 'trmRest71', 'trmServer82']],
-        ['8.0.0', undefined, ['trmServer81', 'trmServer82']],
-        ['8.1.0', '7.0.0', ['trmServer81', 'trmRest71', 'trmServer82']],
-        ['8.0.1', '7.1.0', ['trmServer81', 'trmServer82']],
-        ['8.1.0', '7.1.0', ['trmServer82']],
-        ['8.1.0', undefined, ['trmServer82']],
-        ['8.2.0', '7.0.0', ['trmServer81', 'trmRest71', 'trmServer82']],
-        ['8.2.0', '7.1.0', []],
-        ['8.2.0', undefined, []]
+        ['6.4.1', '5.0.0', ['trmServer7', 'trmServer8', 'trmServer81', 'trmRest71', 'trmServer82', 'trmRest72']],
+        ['7.0.0', '5.0.0', ['trmServer7', 'trmServer8', 'trmServer81', 'trmRest71', 'trmServer82', 'trmRest72']],
+        ['6.4.1', undefined, ['trmServer7', 'trmServer8', 'trmServer81', 'trmServer82', 'trmRest72']],
+        ['7.0.1', '6.0.0', ['trmServer8', 'trmServer81', 'trmRest71', 'trmServer82', 'trmRest72']],
+        ['7.0.1', undefined, ['trmServer8', 'trmServer81', 'trmServer82', 'trmRest72']],
+        ['8.0.0', '6.0.0', ['trmServer8', 'trmServer81', 'trmRest71', 'trmServer82', 'trmRest72']],
+        ['8.0.0', '7.0.0', ['trmServer81', 'trmRest71', 'trmServer82', 'trmRest72']],
+        ['8.0.0', undefined, ['trmServer81', 'trmServer82', 'trmRest72']],
+        ['8.1.0', '7.0.0', ['trmServer81', 'trmRest71', 'trmServer82', 'trmRest72']],
+        ['8.0.1', '7.1.0', ['trmServer81', 'trmServer82', 'trmRest72']],
+        ['8.1.0', '7.1.0', ['trmServer82', 'trmRest72']],
+        ['8.1.0', undefined, ['trmServer82', 'trmRest72']],
+        ['8.2.0', '7.0.0', ['trmServer81', 'trmRest71', 'trmServer82', 'trmRest72']],
+        ['8.2.0', '7.1.0', ['trmRest72']],
+        ['8.2.0', undefined, []],
+        ['8.2.0', '7.2.0', []]
     ])('trm-server %s, trm-rest %s: missing %j', async (server, rest, missing) => {
         (SystemConnector.getTrmServerPackage as jest.Mock).mockResolvedValue(installed(server));
         if (rest) {
@@ -47,8 +48,8 @@ describe('TRM backend generation', () => {
 
     test('the version of a just imported trm-server is used instead of the installed one', async () => {
         (SystemConnector.getTrmServerPackage as jest.Mock).mockReset().mockResolvedValue(installed('8.1.0'));
-        (SystemConnector.getTrmRestPackage as jest.Mock).mockReset().mockResolvedValue(installed('7.1.0'));
-        await expect(getMissingTrmBackendApis({ name: 'trm-server', version: '8.2.0-rc.10' })).resolves.toEqual(['trmServer82']);
+        (SystemConnector.getTrmRestPackage as jest.Mock).mockReset().mockResolvedValue(installed('7.2.0'));
+        await expect(getMissingTrmBackendApis({ name: 'trm-server', version: '8.2.0-rc.10' })).resolves.toEqual(['trmServer82', 'trmRest72']);
         await expect(getMissingTrmBackendApis({ name: 'TRM-SERVER', version: '8.2.0' })).resolves.toEqual([]);
         expect(SystemConnector.getTrmServerPackage).not.toHaveBeenCalled();
         expect(SystemConnector.getTrmRestPackage).toHaveBeenCalled();
@@ -57,7 +58,8 @@ describe('TRM backend generation', () => {
     test('the version of a just imported trm-rest is used instead of the installed one', async () => {
         (SystemConnector.getTrmServerPackage as jest.Mock).mockReset().mockResolvedValue(installed('8.2.0'));
         (SystemConnector.getTrmRestPackage as jest.Mock).mockReset().mockResolvedValue(installed('7.0.0'));
-        await expect(getMissingTrmBackendApis({ name: 'trm-rest', version: '7.1.0' })).resolves.toEqual([]);
+        await expect(getMissingTrmBackendApis({ name: 'trm-rest', version: '7.1.0' })).resolves.toEqual(['trmRest72']);
+        await expect(getMissingTrmBackendApis({ name: 'trm-rest', version: '7.2.0' })).resolves.toEqual([]);
         expect(SystemConnector.getTrmRestPackage).not.toHaveBeenCalled();
     });
 

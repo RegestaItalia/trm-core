@@ -21,7 +21,9 @@ export const TRM_BACKEND_APIS = {
     /** System info over REST (database system and kernel release): trm-rest only. */
     trmRest71: { rest: '7.1.0' },
     /** Table buffer reset (TDEVC and TADIR after an import). */
-    trmServer82: { server: '8.2.0', rest: '7.1.0' }
+    trmServer82: { server: '8.2.0', rest: '7.1.0' },
+    /** Client the backend works in, with its change and transport setting (customizing check on install). */
+    trmRest72: { server: '8.2.0', rest: '7.2.0' }
 } as const;
 
 export type TrmBackendApis = keyof typeof TRM_BACKEND_APIS;

@@ -596,12 +596,71 @@ describe('importBatch rollback checkpoint', () => {
     test('a failed customizing copy still releases the cleanup and temporary packages but blocks old payload restore', async () => {
         const context = await runFailure('cleanup.addObjectsFromTransport.DEVK900003', 'allowed', true);
 
-        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(1);
+        // the cleanup restarts in a new transport: the workbench objects are added again
+        expect(Transport.createToc).toHaveBeenCalledTimes(2);
+        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(2);
         expect(registryDelete).toHaveBeenCalledTimes(1);
         expect(SystemConnector.deleteTemporaryPackage).toHaveBeenCalledWith('$TMP');
         expect(context.revert.cleanupImported).toBe(true);
         expect(context.revert.cleanupSucceeded).toBe(false);
         expect(events).not.toContain('restore-old-payload');
+    });
+
+    test('a customizing copy that leaves the cleanup transport unusable restarts the cleanup without customizing', async () => {
+        // SAP writes the copied entries before the sort that fails (TR 080 in a client without
+        // transports): every later sort of the same transport fails with the same error
+        const poisoned = { ...cleanupTransport, trkorr: 'DEVK9POISON', entries: [] as any[] };
+        poisoned.addObjects = jest.fn(async function (entries: any[]) { this.entries.push(...entries); });
+        poisoned.addObjectsFromTransport = jest.fn(async () => {
+            events.push('poisoned.addObjectsFromTransport');
+            throw new Error('You cannot transport client-specific objects');
+        });
+        poisoned.removeComments = jest.fn(async () => {
+            throw new Error('You cannot transport client-specific objects');
+        });
+        poisoned.canBeDeleted = jest.fn(async () => true);
+        poisoned.delete = jest.fn(async () => { events.push('poisoned.delete'); });
+        poisoned.release = jest.fn(async () => { throw new Error('poisoned transport released'); });
+        (Transport.createToc as jest.Mock)
+            .mockImplementationOnce(async () => poisoned)
+            .mockImplementationOnce(async () => {
+                events.push('cleanup.createToc');
+                return cleanupTransport;
+            });
+        const context = await runFailure('unused', 'allowed', true);
+
+        expect(poisoned.delete).toHaveBeenCalledTimes(1);
+        expect(events.indexOf('poisoned.delete')).toBeLessThan(events.indexOf('cleanup.createToc'));
+        expect(poisoned.release).not.toHaveBeenCalled();
+        // the new transport holds the workbench objects only, and deletes them
+        expect(cleanupTransport.addObjects.mock.calls[0][0]).toEqual(poisoned.addObjects.mock.calls[0][0]);
+        expect(cleanupTransport.addObjectsFromTransport).not.toHaveBeenCalled();
+        expect(cleanupTransport.removeComments).toHaveBeenCalledTimes(1);
+        expect(registryDelete).toHaveBeenCalledTimes(1);
+        expect(events).toContain('cleanup.import.live');
+        expect(context.revert.cleanupTransport).toBe(cleanupTransport);
+        // the customizing is still on the system: the rollback is incomplete and nothing is restored on top of it
+        expect(context.revert.cleanupSucceeded).toBe(false);
+        expect(events).not.toContain('restore-old-payload');
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('Could not add customizing of transport DEVK900003'));
+    });
+
+    test('the cleanup continues in a new transport when the unusable one cannot be deleted', async () => {
+        const poisoned = { ...cleanupTransport, trkorr: 'DEVK9POISON', entries: [] as any[] };
+        poisoned.addObjects = jest.fn(async () => undefined);
+        poisoned.addObjectsFromTransport = jest.fn(async () => { throw new Error('You cannot transport client-specific objects'); });
+        poisoned.canBeDeleted = jest.fn(async () => true);
+        poisoned.delete = jest.fn(async () => { throw new Error('delete failed'); });
+        (Transport.createToc as jest.Mock)
+            .mockImplementationOnce(async () => poisoned)
+            .mockImplementationOnce(async () => cleanupTransport);
+        const context = await runFailure('unused', 'allowed', true);
+
+        expect(poisoned.delete).toHaveBeenCalledTimes(1);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('Could not delete cleanup transport DEVK9POISON'));
+        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(1);
+        expect(events).toContain('cleanup.import.live');
+        expect(context.revert.cleanupSucceeded).toBe(false);
     });
 
     test('excludes a transport slot from import and from the revert checkpoint when it was never actually uploaded', async () => {
