@@ -352,6 +352,34 @@ describe('publish transport rollback chain', () => {
         for (const generated of (Transport as any).created) {
             expect(generated.canBeDeleted).toHaveBeenCalled();
         }
+        const released = ctx.runtime.aggregatedTransports.map((o: any) => o.trkorr);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining(`${released.join(', ')} were already released and can't be deleted`), { important: true });
+    });
+
+    test('release rollback names only the released requests it keeps', async () => {
+        const ctx = context();
+        await generateDevcTransport.run(ctx);
+        await generateTadirTransport.run(ctx);
+        ctx.runtime.aggregatedTransports = [ctx.runtime.transports.devc, ctx.runtime.transports.tadir];
+        ctx.runtime.transports.tadir.released = true;
+        ctx.runtime.transports.devc.canBeDeleted.mockRejectedValue(new Error('status failed'));
+
+        await expect(releaseTransports.revert(ctx)).rejects.toThrow('status failed');
+
+        expect(ctx.runtime.transports.tadir.delete).not.toHaveBeenCalled();
+        expect(Logger.warning).toHaveBeenCalledTimes(1);
+        expect(Logger.warning).toHaveBeenCalledWith(`Transport ${ctx.runtime.transports.tadir.trkorr} was already released and can't be deleted: it stays in TST, but is not a published release and can be ignored.`, { important: true });
+    });
+
+    test('release rollback warns nothing when every request was deleted', async () => {
+        const ctx = context();
+        await generateDevcTransport.run(ctx);
+        ctx.runtime.aggregatedTransports = [ctx.runtime.transports.devc];
+
+        await releaseTransports.revert(ctx);
+
+        expect(ctx.runtime.transports.devc.delete).toHaveBeenCalledTimes(1);
+        expect(Logger.warning).not.toHaveBeenCalled();
     });
 });
 

@@ -57,15 +57,23 @@ export const releaseTransports: Step<PublishWorkflowContext> = {
     revert: async (context: PublishWorkflowContext): Promise<void> => {
         // A release can fail after earlier requests were already released. Walk every
         // request independently so one status/delete failure does not hide later cleanup.
+        // A released request can't be deleted: say which ones stay, so they aren't mistaken for
+        // a published release. They were removed from the import queue right after their release.
         let firstError: unknown;
+        const kept: string[] = [];
         for (const transport of context.runtime.aggregatedTransports || []) {
             try {
                 if (await transport.canBeDeleted()) {
                     await transport.delete();
+                } else {
+                    kept.push(transport.trkorr);
                 }
             } catch (error) {
                 firstError ||= error;
             }
+        }
+        if (kept.length > 0) {
+            Logger.warning(`Transport${kept.length === 1 ? '' : 's'} ${kept.join(', ')} ${kept.length === 1 ? 'was' : 'were'} already released and can't be deleted: ${kept.length === 1 ? 'it stays' : 'they stay'} in ${SystemConnector.getDest()}, but ${kept.length === 1 ? 'is' : 'are'} not a published release and can be ignored.`, { important: true });
         }
         if (firstError) {
             throw firstError;

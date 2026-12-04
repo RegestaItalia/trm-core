@@ -620,9 +620,11 @@ export class RegistryV2 implements AbstractRegistry {
             }
 
             //registry may report the outcome: a rejection or the integrity of the stored release (artifact may have been modified)
+            //the registry message is meant for the publisher; the reference lets its support find the failure
             const error = publishStatus.data?.error;
             if (typeof error === 'string' && error.trim()) {
-                throw new Error(`Registry rejected publish: ${error}`);
+                const reference = String(progressPoolUrl || '').split(/[?#]/)[0].split('/').filter(Boolean).pop();
+                throw new Error(`Registry rejected ${fullName} ${version}: ${error.trim()}${reference ? ` (publish reference ${reference})` : ''}`);
             }
             const integrity = publishStatus.data?.integrity;
             if (typeof integrity === 'string' && integrity.trim()) {
