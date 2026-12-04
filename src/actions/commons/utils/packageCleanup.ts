@@ -73,6 +73,8 @@ export interface PackageCleanupContext {
     lockScope?: ActionLockScope,
     /** Imports ending with return code 8 or higher are logged as errors instead of failing the action. */
     ignoreImportErrors?: boolean,
+    /** Local folder the logs of a failed import are saved in (see `withImportLogs`). */
+    transLogFolder?: string,
     /** Backend APIs missing during a trm-server/trm-rest upgrade (see TRM_BACKEND_APIS). */
     missingBackendApis?: TrmBackendApis[],
     rawInput: {
@@ -1401,7 +1403,8 @@ export async function generateCleanupDeletions(context: PackageCleanupContext, p
                 exclude: run.exclude,
                 preview: run.preview,
                 missingBackendApis: context.missingBackendApis,
-                ignoreImportErrors: context.ignoreImportErrors
+                ignoreImportErrors: context.ignoreImportErrors,
+                transLogFolder: context.transLogFolder
             });
         } catch (e) {
             if (!(e instanceof RegistryDeletionTransportUnavailableError) || options.requireDeletion) {
@@ -1513,7 +1516,7 @@ export async function restoreCleanupBackups(context: PackageCleanupContext): Pro
             continue;
         }
         try {
-            await restoreTransport(backup.binaries, context.ignoreImportErrors);
+            await restoreTransport(backup.binaries, context.ignoreImportErrors, context.transLogFolder);
         } catch (error) {
             firstError ||= error;
         }

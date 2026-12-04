@@ -4,6 +4,7 @@ import type { DEVCLASS, E071, TADIR } from "../../client";
 import { SystemConnector } from "../../systemConnector";
 import { Transport } from "../../transport";
 import { TransportImportError } from "../../transport/TransportImportError";
+import { logIgnoredImportError, withImportLogs } from "../../transport/ImportLogs";
 import { ImportTelemetry, InstallWorkflowContext } from ".";
 import { RegistryDeletionTransportUnavailableError } from "../../registry";
 import { addManualStep, addObjectsResiliently, applySuperpackage, deletePlannedTemporaryPackages, getMissingTrmBackendApis, getStagingPackage, getStagingTransportLayer, isPackageApiUnsupported, lacksTrmBackendApis, logPackageApiUnsupported, releaseDeletionTransport, resetImportedTableBuffers, resetImportedTableBuffersInRollback, restoreCleanupBackups, restoreTadirAssignments, TRM_FIXED_TADIR_TRANSPORTS, TrmBackendApis } from "../commons/utils";
@@ -487,17 +488,28 @@ export const importBatch: Step<InstallWorkflowContext> = {
         const backendUpgrade = !!context.runtime.selfUpdate;
         const importResults: { trkorr: string, rc: number }[] = [];
         var importError: unknown;
-        const assertImport = (trkorr: string, rc: number, message: string): boolean => {
-            try {
-                TransportImportError.assert(trkorr, rc, `Import of transport ${trkorr}`, message, context.ignoreImportErrors);
+        // the logs of a failed import are read before the revert takes the transport out of the import queue
+        const importLogOptions = { transLogFolder: context.transLogFolder };
+        // during a trm-server/trm-rest upgrade the logs of an ignored failure are read once reconnected
+        const ignoredErrors: TransportImportError[] = [];
+        const assertImport = async (trkorr: string, rc: number, message: string): Promise<boolean> => {
+            if (!TransportImportError.isFailure(rc)) {
                 return true;
-            } catch (error) {
-                if (!backendUpgrade) {
-                    throw error;
-                }
-                importError = error;
-                return false;
             }
+            const error = new TransportImportError(trkorr, rc, `Import of transport ${trkorr}`, message);
+            if (context.ignoreImportErrors && TransportImportError.isIgnorable(rc)) {
+                if (backendUpgrade) {
+                    ignoredErrors.push(error);
+                } else {
+                    await logIgnoredImportError(error, importLogOptions);
+                }
+                return true;
+            }
+            if (!backendUpgrade) {
+                throw await withImportLogs(error, importLogOptions);
+            }
+            importError = error;
+            return false;
         };
         try {
             if (lacksTrmBackendApis(context, 'trmServer7')) {
@@ -515,7 +527,7 @@ export const importBatch: Step<InstallWorkflowContext> = {
                     const rc = backendUpgrade ? await entry.transport.import(false, { backendUpgrade }) : await entry.transport.import(false);
                     importTelemetry.returnCodes[entry.transport.trkorr] = rc;
                     importResults.push({ trkorr: entry.transport.trkorr, rc });
-                    if (!assertImport(entry.transport.trkorr, rc, entry.transport.lastImportMessage)) {
+                    if (!(await assertImport(entry.transport.trkorr, rc, entry.transport.lastImportMessage))) {
                         break;
                     }
                 }
@@ -529,7 +541,7 @@ export const importBatch: Step<InstallWorkflowContext> = {
                 }
                 // every transport of the batch is checked: the first failure is reported (all of them, when ignored)
                 for (const result of results) {
-                    if (!assertImport(result.trkorr, result.rc, result.message)) {
+                    if (!(await assertImport(result.trkorr, result.rc, result.message))) {
                         break;
                     }
                 }
@@ -541,8 +553,11 @@ export const importBatch: Step<InstallWorkflowContext> = {
             await reconnect();
             await checkImportedBackend(context);
             await recordTransportImports(SystemConnector.getDest(), importResults);
+            for (const error of ignoredErrors) {
+                await logIgnoredImportError(error, importLogOptions);
+            }
             if (importError) {
-                throw importError;
+                throw await withImportLogs(importError, importLogOptions);
             }
         }
 

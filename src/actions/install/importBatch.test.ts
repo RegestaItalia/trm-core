@@ -42,6 +42,12 @@ jest.mock('../../transport', () => ({
     }
 }));
 
+jest.mock('../../transport/ImportLogs', () => ({
+    ...jest.requireActual('../../transport/ImportLogs'),
+    withImportLogs: jest.fn(async (error: unknown) => error),
+    logIgnoredImportError: jest.fn(async (error: any) => jest.requireActual('../../transport/TransportImportError').TransportImportError.logIgnored(error))
+}));
+
 jest.mock('../../registry', () => {
     return {
         ...jest.requireActual('../../registry/RegistryType'),
@@ -64,6 +70,8 @@ import { prepareBackup } from './prepareBackup';
 import { recordInstalledRelease } from './updatePackageData';
 import { getMissingTrmBackendApis } from '../commons/utils/trmBackend';
 import { ClientError } from '../../client';
+import { logIgnoredImportError, withImportLogs } from '../../transport/ImportLogs';
+import { TransportImportError } from '../../transport/TransportImportError';
 
 type RegistryOutcome = 'allowed' | 'denied';
 
@@ -997,6 +1005,83 @@ describe('importBatch rollback checkpoint', () => {
         await expect(importBatch.run(context)).resolves.toBeUndefined();
         expect(Logger.error).toHaveBeenCalledWith(expect.stringContaining('DEVK900001'), { important: true });
         expect(Logger.error).toHaveBeenCalledWith(expect.stringContaining('DEVK900002'), { important: true });
+    });
+
+    test('a failed batch import reads the import logs of the failed transport into the error, with the log folder', async () => {
+        const context = makeContext(registryDelete);
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 4 },
+            { trkorr: 'DEVK900002', rc: 8, message: 'A tool used by tp produced errors' }
+        ]);
+        const enriched = new TransportImportError('DEVK900002', 8, 'Import of transport DEVK900002', undefined, { errors: ['Generation: syntax error'], folder: '/logs/uuid' });
+        (withImportLogs as jest.Mock).mockResolvedValueOnce(enriched);
+
+        await expect(importBatch.run(context)).rejects.toBe(enriched);
+
+        expect(withImportLogs).toHaveBeenCalledTimes(1);
+        expect(withImportLogs).toHaveBeenCalledWith(expect.objectContaining({ trkorr: 'DEVK900002', rc: 8 }), { transLogFolder: '/logs' });
+        expect(context.revert.importStarted).toBe(true);
+    });
+
+    test('a backend without trmServer7 reads the import logs of the transport that failed', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer7', 'trmServer8'];
+        (context.runtime.transports.devc.instance.import as jest.Mock).mockResolvedValue(8);
+
+        await expect(importBatch.run(context)).rejects.toThrow(/Import of transport DEVK900001: .*return code 8/);
+
+        expect(withImportLogs).toHaveBeenCalledWith(expect.objectContaining({ trkorr: 'DEVK900001', rc: 8 }), { transLogFolder: undefined });
+        expect(context.runtime.transports.tadir.instance.import).not.toHaveBeenCalled();
+    });
+
+    test('with ignoreImportErrors, every ignored failure is logged with the log folder', async () => {
+        const context = makeContext(registryDelete);
+        context.ignoreImportErrors = true;
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 8 },
+            { trkorr: 'DEVK900002', rc: 4 },
+            { trkorr: 'DEVK900003', rc: 12 }
+        ]);
+
+        await expect(importBatch.run(context)).resolves.toBeUndefined();
+
+        expect((logIgnoredImportError as jest.Mock).mock.calls.map(([error, options]) => [error.trkorr, options])).toEqual([
+            ['DEVK900001', { transLogFolder: '/logs' }],
+            ['DEVK900003', { transLogFolder: '/logs' }]
+        ]);
+        expect(withImportLogs).not.toHaveBeenCalled();
+    });
+
+    test('a trm-server upgrade reads the import logs only once the imported release is reconnected', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 8 }
+        ]);
+
+        await expect(importBatch.run(context)).rejects.toThrow(/Import of transport DEVK900001: .*return code 8/);
+
+        const pinged = (SystemConnector.ping as jest.Mock).mock.invocationCallOrder[0];
+        expect((withImportLogs as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(pinged);
+    });
+
+    test('a trm-server upgrade with ignoreImportErrors logs the ignored failures once reconnected', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+        context.ignoreImportErrors = true;
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 8 }
+        ]);
+
+        await importBatch.run(context);
+
+        const pinged = (SystemConnector.ping as jest.Mock).mock.invocationCallOrder[0];
+        expect(logIgnoredImportError).toHaveBeenCalledWith(expect.objectContaining({ trkorr: 'DEVK900001' }), { transLogFolder: '/logs' });
+        expect((logIgnoredImportError as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(pinged);
     });
 
     test('batch return codes up to 4 complete the import', async () => {

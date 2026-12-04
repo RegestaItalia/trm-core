@@ -3,6 +3,7 @@ import { fromAbapToDate, getFileSysSeparator, getPackageHierarchy, multiProgress
 import { FileNames } from "./FileNames";
 import { FilePaths } from "./FilePaths";
 import { R3transLogParser, ReleaseLogStep } from "./R3transLogParser";
+import { IMPORT_LOG_STEPS, ImportStepLog, TEST_IMPORT_LOG_STEPS } from "./ImportLogParser";
 import { Documentation } from "./Documentation";
 import { TrmTransportIdentifier } from "./TrmTransportIdentifier";
 import { TrmPackage } from "../trmPackage";
@@ -1069,6 +1070,8 @@ export class Transport {
             header: `K${trkorrNumber}.${trkorrFileExtension}`,
             data: `R${trkorrNumber}.${trkorrFileExtension}`,
             releaseLog: `${trkorrFileExtension}E${trkorrNumber}.${trkorrFileExtension}`,
+            importLogP: `${trkorrFileExtension}P${trkorrNumber}.${targetSystem}`,
+            importLogL: `${trkorrFileExtension}L${trkorrNumber}.${targetSystem}`,
             importLogH: `${trkorrFileExtension}H${trkorrNumber}.${targetSystem}`,
             importLogA: `${trkorrFileExtension}A${trkorrNumber}.${targetSystem}`,
             importLogI: `${trkorrFileExtension}I${trkorrNumber}.${targetSystem}`,
@@ -1101,6 +1104,8 @@ export class Transport {
             header: `${dirTrans}${pathSeparator}cofiles${pathSeparator}${fileNames.header}`,
             data: `${dirTrans}${pathSeparator}data${pathSeparator}${fileNames.data}`,
             releaseLog: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.releaseLog}`,
+            importLogP: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogP}`,
+            importLogL: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogL}`,
             importLogH: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogH}`,
             importLogA: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogA}`,
             importLogI: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogI}`,
@@ -1183,23 +1188,44 @@ export class Transport {
      */
     public static async readBinaryFiles(trkorr: TRKORR): Promise<Partial<BinaryTransport>> {
         const filePaths = await Transport._getFilePaths(Transport._getFileNames(trkorr, SystemConnector.getDest()));
-        const read = async (filePath: string): Promise<Buffer | undefined> => {
-            try {
-                const file = await SystemConnector.getBinaryFile(filePath);
-                return file && file.length > 0 ? file : undefined;
-            } catch (e) {
-                //RFC: exception key, REST: HTTP reason (wrapped in exceptionType or raw error message)
-                if (e?.exceptionType === 'NOT_FOUND' || e?.message === 'NOT_FOUND') {
-                    Logger.log(`File "${filePath}" not found.`, true);
-                    return undefined;
-                }
-                throw e;
-            }
-        };
         return {
-            header: await read(filePaths.header),
-            data: await read(filePaths.data)
+            header: await Transport._readOptionalFile(filePaths.header),
+            data: await Transport._readOptionalFile(filePaths.data)
         };
+    }
+
+    /**
+     * Reads the tp step logs of the last import of the transport into the connected system, in execution order:
+     * the test import log (`P`) with `test`, otherwise the logs of the import steps (`L`, `H`, `A`, `I`, `V`, `R`, `G`).
+     * Logs of steps that didn't run (missing or empty files) are left out; any other read error is rethrown.
+     */
+    public static async readImportLogs(trkorr: TRKORR, test: boolean): Promise<ImportStepLog[]> {
+        const fileNames = Transport._getFileNames(trkorr, SystemConnector.getDest());
+        const filePaths = await Transport._getFilePaths(fileNames);
+        const logs: ImportStepLog[] = [];
+        for (const step of test ? TEST_IMPORT_LOG_STEPS : IMPORT_LOG_STEPS) {
+            const key = `importLog${step}` as keyof FileNames & keyof FilePaths;
+            const log = await Transport._readOptionalFile(filePaths[key]);
+            if (log) {
+                logs.push({ step, fileName: fileNames[key], log });
+            }
+        }
+        return logs;
+    }
+
+    /** A file of the transport directory: a missing (`NOT_FOUND`) or empty file is `undefined`, any other read error is rethrown. */
+    private static async _readOptionalFile(filePath: string): Promise<Buffer | undefined> {
+        try {
+            const file = await SystemConnector.getBinaryFile(filePath);
+            return file && file.length > 0 ? file : undefined;
+        } catch (e) {
+            //RFC: exception key, REST: HTTP reason (wrapped in exceptionType or raw error message)
+            if (e?.exceptionType === 'NOT_FOUND' || e?.message === 'NOT_FOUND') {
+                Logger.log(`File "${filePath}" not found.`, true);
+                return undefined;
+            }
+            throw e;
+        }
     }
 
     /**

@@ -1,6 +1,6 @@
 import { Logger } from "trm-commons";
 import { Transport } from "../../../transport";
-import { TransportImportError } from "../../../transport/TransportImportError";
+import { assertImport } from "../../../transport/ImportLogs";
 import { AbstractRegistry, RegistryDeletionTransportUnavailableError } from "../../../registry";
 import type { PackageCleanupContext } from "./packageCleanup";
 import { generateDeletion } from "./generateDeletion";
@@ -38,7 +38,8 @@ export async function releaseDeletionTransport(
             registry: deletionRegistry,
             source: { trkorr: deletionTransport.trkorr, entries: undefined, binaries: tocBinaries },
             missingBackendApis: context.missingBackendApis,
-            ignoreImportErrors: context.ignoreImportErrors
+            ignoreImportErrors: context.ignoreImportErrors,
+            transLogFolder: context.transLogFolder
         });
     } catch (e) {
         // The transport is already released and can't be deleted: it's a harmless transport of copies.
@@ -58,7 +59,7 @@ export async function releaseDeletionTransport(
         context.revert.deleImportStarted = true;
     }
     const rc = await deletion.import(false);
-    TransportImportError.assert(deletionTransport.trkorr, rc, `Import of deletion transport`, deletion.lastImportMessage, context.ignoreImportErrors);
+    await assertImport(deletionTransport.trkorr, rc, `Import of deletion transport`, deletion.lastImportMessage, { ignore: context.ignoreImportErrors, transLogFolder: context.transLogFolder });
     Logger.success(`Transport ${deletionTransport.trkorr} imported`, true);
     return true;
 }

@@ -3,7 +3,7 @@ import { UninstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { stopWarning } from "../stopWarning";
 import { Transport } from "../../transport";
-import { TransportImportError } from "../../transport/TransportImportError";
+import { assertImport } from "../../transport/ImportLogs";
 import {
     backupInstalledPackage, deleteCleanupStagingPackages, deletePlannedTemporaryPackages, generateCleanupDeletions,
     planInstalledPackageCleanup, resetImportedTableBuffers, restoreCleanupBackups, restoreTadirAssignments, revertCleanupDeletions, withScopedPrefix
@@ -52,7 +52,7 @@ export const generateDeletionTransport: Step<UninstallWorkflowContext> = {
                 // Mark before the mutating await: the import may change objects and still fail.
                 context.revert.deleImportStarted = true;
                 const rc = await deletion.import(false);
-                TransportImportError.assert(deletion.trkorr, rc, `Import of deletion transport`, deletion.lastImportMessage, context.ignoreImportErrors);
+                await assertImport(deletion.trkorr, rc, `Import of deletion transport`, deletion.lastImportMessage, { ignore: context.ignoreImportErrors, transLogFolder: context.transLogFolder });
                 Logger.success(`Transport ${deletion.trkorr} imported`, true);
             }
             if (deletions.length > 0) {

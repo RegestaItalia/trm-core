@@ -3,7 +3,7 @@ import { InstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
 import { Transport, TrmTransportIdentifier } from "../../transport";
-import { TransportImportError } from "../../transport/TransportImportError";
+import { assertImport } from "../../transport/ImportLogs";
 import { stopWarning } from "../stopWarning";
 import { lacksTrmBackendApis, revertPreparedTransport, TRM_FIXED_TADIR_TRANSPORTS, withScopedPrefix } from "../commons/utils";
 import { TRKORR } from "../../client";
@@ -78,7 +78,7 @@ export const prepareTadir: Step<InstallWorkflowContext> = {
             } else {
                 Logger.loading(`Testing import...`);
                 const testRc = await context.runtime.transports.tadir.instance.import(true);
-                TransportImportError.assert(context.runtime.transports.tadir.instance.trkorr, testRc, `Test import of workbench`, context.runtime.transports.tadir.instance.lastImportMessage, context.ignoreImportErrors);
+                await assertImport(context.runtime.transports.tadir.instance.trkorr, testRc, `Test import of workbench`, context.runtime.transports.tadir.instance.lastImportMessage, { ignore: context.ignoreImportErrors, test: true, transLogFolder: context.transLogFolder });
             }
         });
     },
