@@ -123,6 +123,16 @@ export namespace SystemConnector {
         return result;
     }
 
+    /**
+     * Drops the RFC library's cached function/structure metadata, when the library
+     * supports it (open-rfc). No-op otherwise, and with REST. Does not check the connection,
+     * and a library failure is ignored.
+     */
+    export function invalidateMetadata(): void {
+        assertSystemConnector();
+        systemConnector.invalidateMetadata();
+    }
+
     export async function getTransportStatus(trkorr: TRKORR): Promise<string> {
         await checkSystemConnector();
         return systemConnector.getTransportStatus(trkorr);
@@ -406,6 +416,12 @@ export namespace SystemConnector {
         return systemConnector.getFunctionModule(func);
     }
 
+    /** Client the backend works in (where transports are created and changed), with its change and transport setting. */
+    export async function getClient(): Promise<struct.T000> {
+        await checkSystemConnector();
+        return systemConnector.getClient();
+    }
+
     export async function getTransportObjectsBulk(trkorr: components.TRKORR): Promise<struct.TADIR[]> {
         await checkSystemConnector();
         return systemConnector.getTransportObjectsBulk(trkorr);
@@ -458,6 +474,16 @@ export namespace SystemConnector {
     export async function refreshTransportTmsTxt(trkorr: components.TRKORR): Promise<void> {
         await checkSystemConnector();
         return systemConnector.refreshTransportTmsTxt(trkorr);
+    }
+
+    /**
+     * Invalidates the table buffer of `tabname` on every application server of the system (trm-server 8.2.0,
+     * trm-rest 7.1.0): the next reads go to the database. tp writes the imported rows outside the application
+     * server, so a buffered read can return the state before an import until the next buffer synchronization.
+     */
+    export async function resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        await checkSystemConnector();
+        return systemConnector.resetTableBuffer(tabname);
     }
 
     export async function getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {

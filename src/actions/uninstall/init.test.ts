@@ -215,6 +215,22 @@ describe('uninstall init', () => {
         expect((Logger.table as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(prompt.mock.invocationCallOrder[0]);
     });
 
+    test('the dirty confirmation carries the reason and the changes as details, for UI clients', async () => {
+        const pkg = installed('pkg');
+        pkg.setDirtyEntries([{ trkorr: 'TSTK900001', pgmid: 'R3TR', object: 'PROG', objName: 'ZPROG', as4Text: 'Local fix' }]);
+        const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ ignoreDirty: false });
+
+        await expect(init.run(context('pkg', [pkg], undefined, false))).rejects.toThrow('Uninstall aborted.');
+
+        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Continue with uninstall?',
+            details: {
+                title: 'pkg has changes made on TST that will be deleted',
+                table: { header: ['Transport', 'Description', 'Object'], data: [['TSTK900001', 'Local fix', 'R3TR PROG ZPROG']] }
+            }
+        }));
+    });
+
     test('changed objects still locked abort before the dirty confirmation', async () => {
         const pkg = installed('pkg');
         pkg.setDirtyEntries([{ trkorr: 'TSTK900001', pgmid: 'R3TR', object: 'PROG', objName: 'ZPROG', as4Text: 'Local fix' }]);

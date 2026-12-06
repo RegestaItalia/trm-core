@@ -1,0 +1,1 @@
+export type MANDT = string;

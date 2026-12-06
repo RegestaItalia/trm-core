@@ -7,7 +7,7 @@ import { eq, gt, lt, valid } from "semver";
 import { Manifest } from "../../manifest";
 import chalk from "chalk";
 import { setLandscapeTarget } from "../commons/prompts";
-import { lacksTrmBackendApis, logDirtyEntries, resolveInstallPackage, TRM_BACKEND_APIS, withoutOwnTrmTransports } from "../commons/utils";
+import { dirtyEntriesDetails, lacksTrmBackendApis, logDirtyEntries, resolveInstallPackage, TRM_BACKEND_APIS, withoutOwnTrmTransports } from "../commons/utils";
 import { RootLock } from "../../lockfile";
 
 function sameName(a: string, b: string): boolean {
@@ -244,14 +244,16 @@ export const init: Step<InstallWorkflowContext> = {
                 if (context.rawInput.packageData.overwrite) {
                     if (dirtyEntries.length > 0) {
                         let ignoreDirty = false;
-                        Logger.warning(`${context.rawInput.packageData.name} has changes made on ${SystemConnector.getDest()} that will be overwritten!`, { important: true });
+                        const dirtyReason = `${context.rawInput.packageData.name} has changes made on ${SystemConnector.getDest()} that will be overwritten`;
+                        Logger.warning(`${dirtyReason}!`, { important: true });
                         logDirtyEntries(dirtyEntries);
                         if (!context.rawInput.contextData.noInquirer) {
                             ignoreDirty = (await Inquirer.prompt({
                                 message: `Continue with install?`,
                                 type: 'confirm',
                                 default: false,
-                                name: 'ignoreDirty'
+                                name: 'ignoreDirty',
+                                details: dirtyEntriesDetails(dirtyReason, dirtyEntries)
                             })).ignoreDirty;
                         }
                         if (!ignoreDirty) {

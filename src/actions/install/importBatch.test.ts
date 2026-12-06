@@ -19,8 +19,14 @@ jest.mock('../../systemConnector', () => ({
         createPackage: jest.fn(),
         getLogonUser: jest.fn(() => 'TESTER'),
         ping: jest.fn().mockResolvedValue('PONG'),
-        refreshTransportTmsTxt: jest.fn()
+        refreshTransportTmsTxt: jest.fn(),
+        resetTableBuffer: jest.fn()
     }
+}));
+
+jest.mock('../commons/utils/trmBackend', () => ({
+    ...jest.requireActual('../commons/utils/trmBackend'),
+    getMissingTrmBackendApis: jest.fn()
 }));
 
 jest.mock('./updatePackageData', () => ({
@@ -34,6 +40,12 @@ jest.mock('../../transport', () => ({
         static upload = jest.fn();
         static getTransportIcon = jest.fn(() => 'TR');
     }
+}));
+
+jest.mock('../../transport/ImportLogs', () => ({
+    ...jest.requireActual('../../transport/ImportLogs'),
+    withImportLogs: jest.fn(async (error: unknown) => error),
+    logIgnoredImportError: jest.fn(async (error: any) => jest.requireActual('../../transport/TransportImportError').TransportImportError.logIgnored(error))
 }));
 
 jest.mock('../../registry', () => {
@@ -56,7 +68,10 @@ import { deleteImportedEntries, importBatch } from './importBatch';
 import { cleanupCheckpoint } from './cleanupCheckpoint';
 import { prepareBackup } from './prepareBackup';
 import { recordInstalledRelease } from './updatePackageData';
+import { getMissingTrmBackendApis } from '../commons/utils/trmBackend';
 import { ClientError } from '../../client';
+import { logIgnoredImportError, withImportLogs } from '../../transport/ImportLogs';
+import { TransportImportError } from '../../transport/TransportImportError';
 
 type RegistryOutcome = 'allowed' | 'denied';
 
@@ -223,6 +238,7 @@ describe('importBatch rollback checkpoint', () => {
         jest.spyOn(SystemConnector, 'getDest').mockReturnValue('TST');
         (SystemConnector.getSupportedBulk as jest.Mock).mockReturnValue({});
         (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([]);
+        (SystemConnector.getDevclass as jest.Mock).mockResolvedValue(undefined);
         jest.spyOn(SystemConnector, 'isStateless').mockReturnValue(false);
         jest.spyOn(SystemConnector, 'closeConnection').mockImplementation(() => fail('closeConnection'));
         jest.spyOn(SystemConnector, 'connect').mockImplementation(() => fail('connect'));
@@ -241,6 +257,7 @@ describe('importBatch rollback checkpoint', () => {
             tadirCall++;
             await fail(`tadirInterface.${tadirCall}`);
         });
+        jest.spyOn(SystemConnector, 'resetTableBuffer').mockImplementation(tabname => fail(`resetTableBuffer.${tabname}`));
     });
 
     async function runFailure(point: string, outcome: RegistryOutcome, failAfterStep = false): Promise<any> {
@@ -278,6 +295,8 @@ describe('importBatch rollback checkpoint', () => {
 
     const runAwaitFailures = [
         'importMultiple',
+        'resetTableBuffer.TDEVC',
+        'resetTableBuffer.TADIR',
         'closeConnection',
         'connect',
         'setPackageSuperpackage',
@@ -321,6 +340,114 @@ describe('importBatch rollback checkpoint', () => {
                 expect(events).not.toContain('restore-old-payload');
             }
         });
+    });
+
+    test('the TDEVC and TADIR table buffers are reset after the import, before the SAP package API reads them', async () => {
+        const context = makeContext(registryDelete);
+
+        await expect(execute('test', [importBatch], context)).resolves.toBeDefined();
+
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
+        const importAt = events.indexOf('importMultiple');
+        const tdevcAt = events.indexOf('resetTableBuffer.TDEVC');
+        const tadirAt = events.indexOf('resetTableBuffer.TADIR');
+        expect(importAt).toBeGreaterThanOrEqual(0);
+        expect(tdevcAt).toBeGreaterThan(importAt);
+        expect(tadirAt).toBeGreaterThan(importAt);
+        expect(Math.max(tdevcAt, tadirAt)).toBeLessThan(events.indexOf('setPackageTransportLayer.1'));
+        expect(Math.max(tdevcAt, tadirAt)).toBeLessThan(events.indexOf('tadirInterface.1'));
+    });
+
+    test('a backend upgrade without the table buffer reset API imports without it', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer82'];
+
+        await expect(execute('test', [importBatch], context)).resolves.toBeDefined();
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
+        expect(events).toContain('setPackageTransportLayer.1');
+    });
+
+    test('a backend upgrade from a backend without the table buffer reset API resets the buffers with the imported release', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer82'];
+        context.runtime.selfUpdate = true;
+        (getMissingTrmBackendApis as jest.Mock).mockResolvedValueOnce([]);
+
+        await importBatch.run(context);
+
+        // the imported release isn't recorded as installed yet: its version is given
+        expect(getMissingTrmBackendApis).toHaveBeenCalledWith({ name: 'test-package', version: '1.0.0' });
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
+        const reconnectAt = (SystemConnector.closeConnection as jest.Mock).mock.invocationCallOrder[0];
+        expect((getMissingTrmBackendApis as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(reconnectAt);
+        expect(Math.max(events.indexOf('resetTableBuffer.TDEVC'), events.indexOf('resetTableBuffer.TADIR'))).toBeLessThan(events.indexOf('tadirInterface.1'));
+    });
+
+    test('a backend upgrade to a release still without the table buffer reset API imports without it', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer82'];
+        context.runtime.selfUpdate = true;
+        (getMissingTrmBackendApis as jest.Mock).mockResolvedValueOnce(['trmServer82']);
+
+        await importBatch.run(context);
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
+        expect(events).toContain('tadirInterface.1');
+    });
+
+    test('a backend upgrade from a backend with every API does not look the APIs up again', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+
+        await importBatch.run(context);
+
+        expect(getMissingTrmBackendApis).not.toHaveBeenCalled();
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
+    });
+
+    test('a table buffer that cannot be reset after the import is an error: the other table is still reset and the import is rolled back', async () => {
+        failurePoint = 'resetTableBuffer.TDEVC';
+        const context = makeContext(registryDelete);
+
+        await expect(execute('test', [importBatch], context)).rejects.toThrow('failure at resetTableBuffer.TDEVC');
+
+        expect(events.filter(event => event === 'resetTableBuffer.TADIR')).toHaveLength(2);
+        expect(SystemConnector.setPackageTransportLayer).not.toHaveBeenCalled();
+        expect(context.revert.cleanupImported).toBe(true);
+        expect(context.revert.cleanupSucceeded).toBe(true);
+    });
+
+    test('the rollback resets the table buffers before it adds the imported objects to the cleanup transport', async () => {
+        await runFailure('importMultiple', 'allowed');
+
+        const resetAt = events.indexOf('resetTableBuffer.TDEVC');
+        expect(resetAt).toBeGreaterThan(events.indexOf('importMultiple'));
+        expect(resetAt).toBeLessThan(events.indexOf('cleanup.addObjects'));
+        expect(events.indexOf('resetTableBuffer.TADIR')).toBeLessThan(events.indexOf('cleanup.addObjects'));
+    });
+
+    test('a table buffer reset that fails in the rollback is a warning: the cleanup and the restore still run', async () => {
+        jest.spyOn(SystemConnector, 'resetTableBuffer').mockImplementation(async tabname => {
+            events.push(`resetTableBuffer.${tabname}`);
+            throw new Error(`reset ${tabname} failed`);
+        });
+        const context = await runFailure('importMultiple', 'allowed');
+
+        expect(events.filter(event => event.startsWith('resetTableBuffer.'))).toEqual(['resetTableBuffer.TDEVC', 'resetTableBuffer.TADIR']);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't reset the table buffers of TDEVC, TADIR before the cleanup \(reset TDEVC failed\)/));
+        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(1);
+        expect(context.revert.cleanupSucceeded).toBe(true);
+        expect(events).toContain('restore-old-payload');
+    });
+
+    test('a rollback before the import starts does not reset the table buffers', async () => {
+        const context = makeContext(registryDelete);
+        context.revert.importStarted = false;
+
+        await deleteImportedEntries(context);
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
     });
 
     test('a transport layer that cannot be set is a warning: the other packages are set and nothing is rolled back', async () => {
@@ -367,6 +494,31 @@ describe('importBatch rollback checkpoint', () => {
         expect(events).toContain('tadirInterface.1');
         expect(Transport.createToc).not.toHaveBeenCalled();
         expect(context.revert.cleanupImported).toBeFalsy();
+    });
+
+    test('an imported root that already has no superpackage is left alone: no package API call, no manual step', async () => {
+        // SAP_BASIS 700: removing a superpackage sends a dialog, so a needless clear became a manual step
+        const context = makeContext(registryDelete);
+        context.runtime.rootDevclassBeforeImport = undefined;
+        (SystemConnector.getDevclass as jest.Mock).mockResolvedValue({ devclass: 'ZROOT', parentcl: '' });
+        jest.spyOn(SystemConnector, 'clearPackageSuperpackage').mockRejectedValue(
+            new ClientError('DYNPRO_SEND_IN_BACKGROUND', { class: '', no: '000' }, 'Screen output without connection to user', '/ATRM/TDEVC_INTERFACE'));
+
+        await expect(execute('test', [importBatch], context)).resolves.toBeDefined();
+
+        expect(SystemConnector.clearPackageSuperpackage).not.toHaveBeenCalled();
+        expect(SystemConnector.setPackageSuperpackage).not.toHaveBeenCalled();
+        expect(context.runtime.manualSteps).toBeUndefined();
+    });
+
+    test('an imported root that already has its superpackage is left alone', async () => {
+        const context = makeContext(registryDelete);
+        (SystemConnector.getDevclass as jest.Mock).mockResolvedValue({ devclass: 'ZROOT', parentcl: 'ZPARENT' });
+
+        await expect(execute('test', [importBatch], context)).resolves.toBeDefined();
+
+        expect(SystemConnector.setPackageSuperpackage).not.toHaveBeenCalled();
+        expect(context.runtime.manualSteps).toBeUndefined();
     });
 
     test('a superpackage failure with a message is a real error: the import is rolled back', async () => {
@@ -452,12 +604,71 @@ describe('importBatch rollback checkpoint', () => {
     test('a failed customizing copy still releases the cleanup and temporary packages but blocks old payload restore', async () => {
         const context = await runFailure('cleanup.addObjectsFromTransport.DEVK900003', 'allowed', true);
 
-        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(1);
+        // the cleanup restarts in a new transport: the workbench objects are added again
+        expect(Transport.createToc).toHaveBeenCalledTimes(2);
+        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(2);
         expect(registryDelete).toHaveBeenCalledTimes(1);
         expect(SystemConnector.deleteTemporaryPackage).toHaveBeenCalledWith('$TMP');
         expect(context.revert.cleanupImported).toBe(true);
         expect(context.revert.cleanupSucceeded).toBe(false);
         expect(events).not.toContain('restore-old-payload');
+    });
+
+    test('a customizing copy that leaves the cleanup transport unusable restarts the cleanup without customizing', async () => {
+        // SAP writes the copied entries before the sort that fails (TR 080 in a client without
+        // transports): every later sort of the same transport fails with the same error
+        const poisoned = { ...cleanupTransport, trkorr: 'DEVK9POISON', entries: [] as any[] };
+        poisoned.addObjects = jest.fn(async function (entries: any[]) { this.entries.push(...entries); });
+        poisoned.addObjectsFromTransport = jest.fn(async () => {
+            events.push('poisoned.addObjectsFromTransport');
+            throw new Error('You cannot transport client-specific objects');
+        });
+        poisoned.removeComments = jest.fn(async () => {
+            throw new Error('You cannot transport client-specific objects');
+        });
+        poisoned.canBeDeleted = jest.fn(async () => true);
+        poisoned.delete = jest.fn(async () => { events.push('poisoned.delete'); });
+        poisoned.release = jest.fn(async () => { throw new Error('poisoned transport released'); });
+        (Transport.createToc as jest.Mock)
+            .mockImplementationOnce(async () => poisoned)
+            .mockImplementationOnce(async () => {
+                events.push('cleanup.createToc');
+                return cleanupTransport;
+            });
+        const context = await runFailure('unused', 'allowed', true);
+
+        expect(poisoned.delete).toHaveBeenCalledTimes(1);
+        expect(events.indexOf('poisoned.delete')).toBeLessThan(events.indexOf('cleanup.createToc'));
+        expect(poisoned.release).not.toHaveBeenCalled();
+        // the new transport holds the workbench objects only, and deletes them
+        expect(cleanupTransport.addObjects.mock.calls[0][0]).toEqual(poisoned.addObjects.mock.calls[0][0]);
+        expect(cleanupTransport.addObjectsFromTransport).not.toHaveBeenCalled();
+        expect(cleanupTransport.removeComments).toHaveBeenCalledTimes(1);
+        expect(registryDelete).toHaveBeenCalledTimes(1);
+        expect(events).toContain('cleanup.import.live');
+        expect(context.revert.cleanupTransport).toBe(cleanupTransport);
+        // the customizing is still on the system: the rollback is incomplete and nothing is restored on top of it
+        expect(context.revert.cleanupSucceeded).toBe(false);
+        expect(events).not.toContain('restore-old-payload');
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('Could not add customizing of transport DEVK900003'));
+    });
+
+    test('the cleanup continues in a new transport when the unusable one cannot be deleted', async () => {
+        const poisoned = { ...cleanupTransport, trkorr: 'DEVK9POISON', entries: [] as any[] };
+        poisoned.addObjects = jest.fn(async () => undefined);
+        poisoned.addObjectsFromTransport = jest.fn(async () => { throw new Error('You cannot transport client-specific objects'); });
+        poisoned.canBeDeleted = jest.fn(async () => true);
+        poisoned.delete = jest.fn(async () => { throw new Error('delete failed'); });
+        (Transport.createToc as jest.Mock)
+            .mockImplementationOnce(async () => poisoned)
+            .mockImplementationOnce(async () => cleanupTransport);
+        const context = await runFailure('unused', 'allowed', true);
+
+        expect(poisoned.delete).toHaveBeenCalledTimes(1);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('Could not delete cleanup transport DEVK9POISON'));
+        expect(cleanupTransport.addObjects).toHaveBeenCalledTimes(1);
+        expect(events).toContain('cleanup.import.live');
+        expect(context.revert.cleanupSucceeded).toBe(false);
     });
 
     test('excludes a transport slot from import and from the revert checkpoint when it was never actually uploaded', async () => {
@@ -737,10 +948,17 @@ describe('importBatch rollback checkpoint', () => {
             context.runtime.transports.cust[0].instance
         ];
         const order = transports.map(transport => {
-            expect(transport.import).toHaveBeenCalledWith(false);
+            // a backend upgrade: tp's status is followed without calling the TRM APIs
+            expect(transport.import).toHaveBeenCalledWith(false, { backendUpgrade: true });
             return (transport.import as jest.Mock).mock.invocationCallOrder[0];
         });
         expect(order).toEqual([...order].sort((a, b) => a - b));
+        // the connection is reopened before each following import, and once after the last one
+        const reconnects = (SystemConnector.closeConnection as jest.Mock).mock.invocationCallOrder;
+        expect(reconnects).toHaveLength(transports.length);
+        for (let i = 1; i < order.length; i++) {
+            expect(reconnects.some(call => call > order[i - 1] && call < order[i])).toBe(true);
+        }
         // trm-server/trm-rest upgrades are not rolled back after the import: nothing to back up
         expect(Transport.createToc).not.toHaveBeenCalled();
         // and they are recorded as installed right after it
@@ -757,6 +975,10 @@ describe('importBatch rollback checkpoint', () => {
 
         expect(context.runtime.transports.tadir.instance.import).not.toHaveBeenCalled();
         expect(context.revert.importStarted).toBe(true);
+        // the imported release is reconnected and checked before the import error is reported
+        expect(SystemConnector.closeConnection).toHaveBeenCalledTimes(1);
+        expect(SystemConnector.ping).toHaveBeenCalledTimes(1);
+        expect(recordInstalledRelease).not.toHaveBeenCalled();
     });
 
     test.each([8, 12, -1])('a batch transport ending with return code %s fails the import, after every transport is checked', async rc => {
@@ -785,6 +1007,83 @@ describe('importBatch rollback checkpoint', () => {
         expect(Logger.error).toHaveBeenCalledWith(expect.stringContaining('DEVK900002'), { important: true });
     });
 
+    test('a failed batch import reads the import logs of the failed transport into the error, with the log folder', async () => {
+        const context = makeContext(registryDelete);
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 4 },
+            { trkorr: 'DEVK900002', rc: 8, message: 'A tool used by tp produced errors' }
+        ]);
+        const enriched = new TransportImportError('DEVK900002', 8, 'Import of transport DEVK900002', undefined, { errors: ['Generation: syntax error'], folder: '/logs/uuid' });
+        (withImportLogs as jest.Mock).mockResolvedValueOnce(enriched);
+
+        await expect(importBatch.run(context)).rejects.toBe(enriched);
+
+        expect(withImportLogs).toHaveBeenCalledTimes(1);
+        expect(withImportLogs).toHaveBeenCalledWith(expect.objectContaining({ trkorr: 'DEVK900002', rc: 8 }), { transLogFolder: '/logs' });
+        expect(context.revert.importStarted).toBe(true);
+    });
+
+    test('a backend without trmServer7 reads the import logs of the transport that failed', async () => {
+        const context = makeContext(registryDelete);
+        context.missingBackendApis = ['trmServer7', 'trmServer8'];
+        (context.runtime.transports.devc.instance.import as jest.Mock).mockResolvedValue(8);
+
+        await expect(importBatch.run(context)).rejects.toThrow(/Import of transport DEVK900001: .*return code 8/);
+
+        expect(withImportLogs).toHaveBeenCalledWith(expect.objectContaining({ trkorr: 'DEVK900001', rc: 8 }), { transLogFolder: undefined });
+        expect(context.runtime.transports.tadir.instance.import).not.toHaveBeenCalled();
+    });
+
+    test('with ignoreImportErrors, every ignored failure is logged with the log folder', async () => {
+        const context = makeContext(registryDelete);
+        context.ignoreImportErrors = true;
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 8 },
+            { trkorr: 'DEVK900002', rc: 4 },
+            { trkorr: 'DEVK900003', rc: 12 }
+        ]);
+
+        await expect(importBatch.run(context)).resolves.toBeUndefined();
+
+        expect((logIgnoredImportError as jest.Mock).mock.calls.map(([error, options]) => [error.trkorr, options])).toEqual([
+            ['DEVK900001', { transLogFolder: '/logs' }],
+            ['DEVK900003', { transLogFolder: '/logs' }]
+        ]);
+        expect(withImportLogs).not.toHaveBeenCalled();
+    });
+
+    test('a trm-server upgrade reads the import logs only once the imported release is reconnected', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 8 }
+        ]);
+
+        await expect(importBatch.run(context)).rejects.toThrow(/Import of transport DEVK900001: .*return code 8/);
+
+        const pinged = (SystemConnector.ping as jest.Mock).mock.invocationCallOrder[0];
+        expect((withImportLogs as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(pinged);
+    });
+
+    test('a trm-server upgrade with ignoreImportErrors logs the ignored failures once reconnected', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+        context.ignoreImportErrors = true;
+        context.transLogFolder = '/logs';
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 8 }
+        ]);
+
+        await importBatch.run(context);
+
+        const pinged = (SystemConnector.ping as jest.Mock).mock.invocationCallOrder[0];
+        expect(logIgnoredImportError).toHaveBeenCalledWith(expect.objectContaining({ trkorr: 'DEVK900001' }), { transLogFolder: '/logs' });
+        expect((logIgnoredImportError as jest.Mock).mock.invocationCallOrder[0]).toBeGreaterThan(pinged);
+    });
+
     test('batch return codes up to 4 complete the import', async () => {
         const context = makeContext(registryDelete);
         (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
@@ -798,6 +1097,8 @@ describe('importBatch rollback checkpoint', () => {
     test('only the TADIR entries that differ from the live ones are written after the import', async () => {
         const context = makeContext(registryDelete);
         context.rawInput.installData.installDevclass = { keepOriginal: true, replacements: [] };
+        // the imported packages keep their source transport layer: no default layer is needed
+        (SystemConnector.getDevclass as jest.Mock).mockResolvedValue({ devclass: 'ZROOT', pdevclass: 'SOURCE_LAYER' });
         context.runtime.transports.tadir.binaries.entries.tadir = [
             { pgmid: 'R3TR', object: 'PROG', objName: 'Z_SAME', devclass: 'ZROOT' },
             { pgmid: 'R3TR', object: 'PROG', objName: 'Z_SOURCE', devclass: 'ZROOT' },
@@ -825,6 +1126,36 @@ describe('importBatch rollback checkpoint', () => {
 
         expect(Transport.importMultiple).toHaveBeenCalledTimes(1);
         expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+    });
+
+    test('a trm-server upgrade imports in batch without TRM API calls, then reconnects and checks the release before reporting an import error', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+        (Transport.importMultiple as jest.Mock).mockResolvedValueOnce([
+            { trkorr: 'DEVK900001', rc: 8, message: 'A tool used by tp produced errors' }
+        ]);
+
+        await expect(importBatch.run(context)).rejects.toThrow(/Import of transport DEVK900001: .*return code 8/);
+
+        expect((Transport.importMultiple as jest.Mock).mock.calls[0][3]).toEqual({ backendUpgrade: true });
+        const imported = (Transport.importMultiple as jest.Mock).mock.invocationCallOrder[0];
+        const closed = (SystemConnector.closeConnection as jest.Mock).mock.invocationCallOrder[0];
+        const pinged = (SystemConnector.ping as jest.Mock).mock.invocationCallOrder[0];
+        expect(imported).toBeLessThan(closed);
+        expect(closed).toBeLessThan(pinged);
+        expect(recordInstalledRelease).not.toHaveBeenCalled();
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+    });
+
+    test('a trm-server upgrade whose imported release cannot be loaded tells how to regenerate it', async () => {
+        const context = makeContext(registryDelete);
+        context.runtime.selfUpdate = true;
+        context.rawInput.packageData.name = 'trm-server';
+        (SystemConnector.getDest as jest.Mock).mockReturnValue('TST');
+        (SystemConnector.ping as jest.Mock).mockRejectedValueOnce(Object.assign(new Error('Syntax error in program /ATRM/SAPLSERVER'), { exceptionType: 'RFC_ABAP_RUNTIME_FAILURE' }));
+
+        await expect(importBatch.run(context)).rejects.toThrow(/\/\$TAB TFDIR and \/\$TAB ENLFDIR\) and regenerate program \/ATRM\/SAPLSERVER/);
+        expect(recordInstalledRelease).not.toHaveBeenCalled();
     });
 
     test('a trm-server upgrade refreshes the fixed TADIR transport text after import', async () => {
@@ -903,6 +1234,8 @@ describe('importBatch rollback checkpoint', () => {
         test('failure clearing an imported root package is cleaned first', async () => {
             const context = makeContext(registryDelete);
             context.runtime.rootDevclassBeforeImport.parentcl = '';
+            // the import brought the source superpackage: clearing it is a real change
+            (SystemConnector.getDevclass as jest.Mock).mockResolvedValue({ devclass: 'ZROOT', parentcl: 'ZSOURCE_PARENT' });
             failurePoint = 'clearPackageSuperpackage';
             if (outcome === 'denied') {
                 registryDelete.mockRejectedValue(new RegistryDeletionTransportUnavailableError('registry', 'denied', new Error('denied')));
@@ -933,6 +1266,9 @@ describe('importBatch rollback checkpoint', () => {
                 { originalDevclass: 'ZROOT', installDevclass: 'ZNEWROOT' }
             ];
             context.runtime.update = { getDevclass: () => 'ZOLDROOT' };
+            // the promoted root still has its old superpackage: clearing it is a real change
+            (SystemConnector.getDevclass as jest.Mock).mockImplementation(async (devclass: string) =>
+                ({ devclass, parentcl: devclass === 'ZNEWROOT' ? 'ZOLDROOT' : 'ZPARENT' }));
             failurePoint = 'clearPackageSuperpackage';
             if (outcome === 'denied') {
                 registryDelete.mockRejectedValue(new RegistryDeletionTransportUnavailableError('registry', 'denied', new Error('denied')));

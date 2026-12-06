@@ -47,6 +47,15 @@ describe('logActionSummary', () => {
         expect(warning).toHaveBeenCalledWith('Complete manually (the SAP package API is unsupported on DEV):\n- Set the superpackage of SAP package ZSUB to ZROOT in SE21.', { important: true });
     });
 
+    test('failed post activities are listed as a warning', () => {
+        jest.spyOn(Logger, 'info').mockImplementation(() => undefined as never);
+        const warning = jest.spyOn(Logger, 'warning').mockImplementation(() => undefined as never);
+
+        logActionSummary({ outcome: 'pkg 1.0.0 installed on DEV.', failedPostActivities: ['Post activity ZCL_PA failed: activity failed'] });
+
+        expect(warning).toHaveBeenCalledWith('Post activities failed, the package is installed: complete them manually on DEV:\n- Post activity ZCL_PA failed: activity failed', { important: true });
+    });
+
     test('a failure says whether the rollback completed', () => {
         expect(failureState(true, new Error('x'))).toBe(', rolled back');
         expect(failureState(false, new Error('x'))).toBe('');

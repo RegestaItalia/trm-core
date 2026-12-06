@@ -13,6 +13,18 @@ describe('RESTClient deleteTmsTransport', () => {
     });
 });
 
+describe('RESTClient resetTableBuffer', () => {
+    it('posts the normalized table name', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const post = jest.fn().mockResolvedValue({});
+        (client as any)._axiosInstance = { post };
+
+        await client.resetTableBuffer(' tdevc ');
+
+        expect(post).toHaveBeenCalledWith('/reset_table_buffer', { tabname: 'TDEVC' });
+    });
+});
+
 describe('RESTClient deleteTemporaryPackage', () => {
     it('calls the trm-rest method that exists, otherwise the server answers METHOD_CALL_EXCEPTION', async () => {
         const client = Object.create(RESTClient.prototype) as RESTClient;
@@ -88,6 +100,18 @@ describe('RESTClient getTransportLayers', () => {
         await expect(client.getTransportLayers(' qas ')).resolves.toEqual(['SAP', 'ZQAS']);
 
         expect(get).toHaveBeenCalledWith('/get_transport_layers', { data: { target: 'QAS' } });
+    });
+});
+
+describe('RESTClient getClient', () => {
+    it('reads the client of the REST system, which creates and changes the transports', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const get = jest.fn().mockResolvedValue({ data: { client: '001', cccoractiv: '3' } });
+        (client as any)._axiosInstance = { get };
+
+        await expect(client.getClient()).resolves.toEqual({ mandt: '001', cccoractiv: '3' });
+
+        expect(get).toHaveBeenCalledWith('/get_client');
     });
 });
 

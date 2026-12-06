@@ -106,6 +106,39 @@ describe('RFCClient open timeout', () => {
     });
 });
 
+describe('RFCClient invalidateMetadata', () => {
+    it('calls invalidateMetadata on the RFC client when the library offers it (open-rfc)', () => {
+        const invalidateMetadata = jest.fn();
+        const client = new RFCClient({}, 'EN');
+        (client as any)._rfcClient = { invalidateMetadata };
+
+        client.invalidateMetadata();
+
+        expect(invalidateMetadata).toHaveBeenCalledTimes(1);
+    });
+
+    it('does nothing when the library has no invalidateMetadata (node-rfc)', () => {
+        const client = new RFCClient({}, 'EN');
+        (client as any)._rfcClient = { call: jest.fn() };
+
+        expect(() => client.invalidateMetadata()).not.toThrow();
+    });
+
+    it('does nothing before the RFC client exists', () => {
+        const client = new RFCClient({}, 'EN');
+
+        expect(() => client.invalidateMetadata()).not.toThrow();
+        expect((client as any)._rfcClient).toBeUndefined();
+    });
+
+    it('swallows an error thrown by the library', () => {
+        const client = new RFCClient({}, 'EN');
+        (client as any)._rfcClient = { invalidateMetadata: jest.fn(() => { throw new Error('boom'); }) };
+
+        expect(() => client.invalidateMetadata()).not.toThrow();
+    });
+});
+
 describe('RFCClient exception log', () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -207,6 +240,35 @@ describe('RFCClient deleteTmsTransport', () => {
     });
 });
 
+describe('RFCClient resetTableBuffer', () => {
+    it('calls /ATRM/RESET_TABLE_BUFFER with the normalized table name', async () => {
+        const call = mockCalls({ '/ATRM/RESET_TABLE_BUFFER': () => ({}) });
+        const client = createClient(call);
+
+        await client.resetTableBuffer(' tadir ');
+
+        expect(call).toHaveBeenCalledWith('/ATRM/RESET_TABLE_BUFFER', { TABNAME: 'TADIR' }, undefined);
+    });
+});
+
+describe('RFCClient updateTrmPackageData', () => {
+    it('does not change the row it is given: the caller reads it again after the call', async () => {
+        const call = mockCalls({ '/ATRM/UPDATE_TRM_PACKAGE_DATA': () => ({}) });
+        const client = createClient(call);
+        const row = {
+            package_name: 'trm-server', package_registry: 'public', manifest: Buffer.from('<m/>'),
+            trkorr: 'TRMK900000', integrity: 'sha', devclass: '$TRM'
+        };
+
+        await client.updateTrmPackageData(row);
+
+        expect(call).toHaveBeenCalledWith('/ATRM/UPDATE_TRM_PACKAGE_DATA', {
+            DATA: { PACKAGE_NAME: 'trm-server', PACKAGE_REGISTRY: 'public', MANIFEST: row.manifest, TRKORR: 'TRMK900000', INTEGRITY: 'sha', DEVCLASS: '$TRM' }
+        }, undefined);
+        expect(Object.keys(row)).toEqual(['package_name', 'package_registry', 'manifest', 'trkorr', 'integrity', 'devclass']);
+    });
+});
+
 describe('RFCClient getDest', () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -300,6 +362,63 @@ describe('RFCClient importTransport', () => {
         expect(call.mock.calls[0][1]).toEqual({ SYSTEM: 'DEV', TRKORR: 'DEVK900001' });
         expect(call.mock.calls[1][1]).toEqual({ SYSTEM: 'DEV', TRKORR: 'DEVK900001', TEST: 'X' });
     });
+
+    const importResultXml = (stdoutLine: string, alertText: string = '') => '<?xml version="1.0" encoding="utf-8"?>' +
+        '<asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0"><asx:values><IMPORT>' +
+        '<REQUEST><TRKORR>DEVK900001</TRKORR></REQUEST><TP_RET_CODE>0004</TP_RET_CODE>' +
+        `<TP_STDOUT><TPSTDOUT><LINE>${stdoutLine}</LINE></TPSTDOUT></TP_STDOUT>` +
+        `<ALERT><ID>A1</ID><TEXT>${alertText}</TEXT></ALERT>` +
+        '</IMPORT></asx:values></asx:abap>';
+
+    test('test import result with control character references (tp output) is parsed', async () => {
+        const call = jest.fn(async () => ({
+            testResult: Buffer.from(importResultXml('tp&#0; finished&#x1B;&#x0009;ok&#10;&#xFFFE;&#65;&amp;&lt;'))
+        }));
+        const client = createClient(call);
+
+        const result = await client.importTransport('devk900001', 'dev', true);
+
+        expect(result).toMatchObject({
+            request: { trkorr: 'DEVK900001' },
+            tpRetCode: '0004',
+            tpStdout: [{ line: 'tp finished\tok\nA&<' }],
+            alert: { id: 'A1' }
+        });
+    });
+
+    test('an unparsable test import result reports the text near the error', async () => {
+        const call = jest.fn(async () => ({
+            testResult: importResultXml('tp output', 'bad &unknown; entity')
+        }));
+        const client = createClient(call);
+
+        const error = await client.importTransport('devk900001', 'dev', true).catch(e => e);
+
+        expect(error).toBeInstanceOf(RFCClientError);
+        expect(error.message).toContain("Can't parse import result");
+        expect(error.message).toContain('Near: ');
+        expect(error.message).toContain('bad &unknown;');
+    });
+});
+
+describe('RFCClient getHttpBaseUrl', () => {
+    it('passes the service path and returns the base URL', async () => {
+        const call = mockCalls({ '/ATRM/GET_HTTP_BASE_URL': () => ({ BASE_URL: 'https://vhcala4hci:44300/ztrmserver' }) });
+        const client = createClient(call);
+
+        await expect(client.getHttpBaseUrl('/ztrmserver')).resolves.toEqual('https://vhcala4hci:44300/ztrmserver');
+
+        expect(call).toHaveBeenCalledWith('/ATRM/GET_HTTP_BASE_URL', { SERVICE: '/ztrmserver' }, undefined);
+    });
+
+    it('omits the service when not given', async () => {
+        const call = mockCalls({ '/ATRM/GET_HTTP_BASE_URL': () => ({ BASE_URL: 'https://vhcala4hci:44300' }) });
+        const client = createClient(call);
+
+        await expect(client.getHttpBaseUrl()).resolves.toEqual('https://vhcala4hci:44300');
+
+        expect(call).toHaveBeenCalledWith('/ATRM/GET_HTTP_BASE_URL', {}, undefined);
+    });
 });
 
 describe('RFCClient getTransportLayers', () => {
@@ -310,6 +429,23 @@ describe('RFCClient getTransportLayers', () => {
         await expect(client.getTransportLayers(' qas ')).resolves.toEqual(['SAP', 'ZQAS']);
 
         expect(call).toHaveBeenCalledWith('/ATRM/GET_TRANSPORT_LAYERS', { TARGET: 'QAS' }, undefined);
+    });
+});
+
+describe('RFCClient getClient', () => {
+    it('returns the client the backend works in, with its transport setting', async () => {
+        const call = mockCalls({ '/ATRM/GET_CLIENT': () => ({ CLIENT: '001', CCCORACTIV: '3' }) });
+        const client = createClient(call);
+
+        await expect(client.getClient()).resolves.toEqual({ mandt: '001', cccoractiv: '3' });
+
+        expect(call).toHaveBeenCalledWith('/ATRM/GET_CLIENT', {}, undefined);
+    });
+
+    it('returns an empty setting for automatic recording', async () => {
+        const client = createClient(mockCalls({ '/ATRM/GET_CLIENT': () => ({ CLIENT: '100', CCCORACTIV: '' }) }));
+
+        await expect(client.getClient()).resolves.toEqual({ mandt: '100', cccoractiv: '' });
     });
 });
 

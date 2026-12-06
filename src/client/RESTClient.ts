@@ -625,6 +625,12 @@ export class RESTClient implements IClient {
         });
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        await this._axiosInstance.post('/reset_table_buffer', {
+            tabname: tabname.trim().toUpperCase()
+        });
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         const result = (await this._axiosInstance.get('/get_dot_abapgit', {
             responseType: 'arraybuffer',
@@ -806,6 +812,15 @@ export class RESTClient implements IClient {
     public async getTransportTargets(): Promise<components.TARSYSTEM[]> {
         const result = (await this._axiosInstance.get('/get_tr_targets')).data;
         return result.targets;
+    }
+
+    /** The client of the system the REST service runs on, not of the RFC destination: transports are created and changed there. */
+    public async getClient(): Promise<struct.T000> {
+        const result = (await this._axiosInstance.get('/get_client')).data;
+        return {
+            mandt: result.client,
+            cccoractiv: result.cccoractiv || ''
+        };
     }
 
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {

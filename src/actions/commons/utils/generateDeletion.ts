@@ -1,6 +1,6 @@
 import { Logger } from "trm-commons";
 import { Transport } from "../../../transport";
-import { TransportImportError } from "../../../transport/TransportImportError";
+import { assertImport } from "../../../transport/ImportLogs";
 import { TransportBinary } from "../../../trmPackage";
 import { SystemConnector } from "../../../systemConnector";
 import { AbstractRegistry, DeleteTransportOptions, DeletionKey, DeletionObject } from "../../../registry";
@@ -27,7 +27,9 @@ export type GenerateDeletionInput = {
     /** Backend APIs missing during a trm-server/trm-rest upgrade: a backend without trmServer7 has no test import. */
     missingBackendApis?: TrmBackendApis[],
     /** A test import ending with return code 8 or higher is logged as an error instead of failing. */
-    ignoreImportErrors?: boolean
+    ignoreImportErrors?: boolean,
+    /** Local folder the log of a failed test import is saved in (see `withImportLogs`). */
+    transLogFolder?: string
 };
 
 function objectKey(object: DeletionObject): string {
@@ -118,7 +120,7 @@ export async function generateDeletion(input: GenerateDeletionInput): Promise<Tr
     } else {
         Logger.loading(`Testing import...`);
         const testRc = await transport.import(true);
-        TransportImportError.assert(trkorr, testRc, `Test import of deletion transport`, transport.lastImportMessage, input.ignoreImportErrors);
+        await assertImport(trkorr, testRc, `Test import of deletion transport`, transport.lastImportMessage, { ignore: input.ignoreImportErrors, test: true, transLogFolder: input.transLogFolder });
     }
     return transport;
 }

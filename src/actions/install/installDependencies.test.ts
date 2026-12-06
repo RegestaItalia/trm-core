@@ -96,7 +96,10 @@ describe('nested dependency rollback ownership', () => {
 
         await expect(execute('test', [installDependencies], ctx)).rejects.toThrow('Install aborted.');
 
-        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ message: 'Install or replace dependencies?' }));
+        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
+            message: 'Install or replace dependencies?',
+            details: { title: 'There are 2 dependencies to install', text: '1/2 dep-one ^1.0.0 (missing)\n2/2 dep-two ^2.0.0 (incompatible: v3.0.0 installed)' }
+        }));
         expect(installDependency).not.toHaveBeenCalled();
     });
 

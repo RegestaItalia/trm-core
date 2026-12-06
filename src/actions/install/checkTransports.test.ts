@@ -6,14 +6,63 @@ jest.mock('../../systemConnector', () => ({
         getSupportedBulk: jest.fn(() => ({ getTransportObjects: false, getExistingObjects: false })),
         getExistingObjects: jest.fn(),
         getSubpackages: jest.fn(),
-        getDevclass: jest.fn()
+        getDevclass: jest.fn(),
+        getClient: jest.fn(async () => ({ mandt: '100', cccoractiv: '1' }))
     }
 }));
 
 import { Inquirer, Logger } from 'trm-commons';
 import { SystemConnector } from '../../systemConnector';
-import { checkTransports } from './checkTransports';
+import { checkTransports, EXISTING_OBJECTS_CHUNK_SIZE, findExistingObjects } from './checkTransports';
 import { createHash } from 'crypto';
+
+const bar = { start: jest.fn(), update: jest.fn(), stop: jest.fn() };
+
+describe('find existing objects with progress', () => {
+    const ctx = { runtime: { isTrmServer: false, isTrmRest: false } } as any;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        jest.spyOn(Logger, 'progressbar').mockReturnValue(bar as any);
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test('objects are checked in chunks of the same type and returned in release order', async () => {
+        const objects = Array.from({ length: EXISTING_OBJECTS_CHUNK_SIZE + 1 }, (_, i) => ({
+            pgmid: 'R3TR', object: i % 2 === 0 ? 'PROG' : 'CLAS', objName: `Z${i}`, devclass: 'ZROOT'
+        }));
+        (SystemConnector.getExistingObjects as jest.Mock).mockImplementation(async (chunk: any[]) => chunk.filter(o => ['Z0', 'Z1', 'Z100'].includes(o.objName)));
+
+        const existing = await findExistingObjects(ctx, objects as any, true);
+
+        expect(SystemConnector.getExistingObjects).toHaveBeenCalledTimes(2);
+        // sorted by type: the CLAS objects come first, the chunk boundary falls in the PROG objects
+        const [first, second] = (SystemConnector.getExistingObjects as jest.Mock).mock.calls.map(([chunk]) => chunk);
+        expect(first).toHaveLength(EXISTING_OBJECTS_CHUNK_SIZE);
+        expect(first.slice(0, 50).every((o: any) => o.object === 'CLAS')).toBe(true);
+        expect(second).toHaveLength(1);
+        expect(existing.map(o => o.objName)).toEqual(['Z0', 'Z1', 'Z100']);
+        expect(bar.start).toHaveBeenCalledWith(EXISTING_OBJECTS_CHUNK_SIZE + 1, 0, expect.anything());
+        expect(bar.update.mock.calls.map(([value]) => value)).toEqual([EXISTING_OBJECTS_CHUNK_SIZE, EXISTING_OBJECTS_CHUNK_SIZE + 1]);
+        expect(bar.stop).toHaveBeenCalledTimes(1);
+    });
+
+    test('the bar is stopped when a check fails', async () => {
+        (SystemConnector.getExistingObjects as jest.Mock).mockRejectedValue(new Error('read failed'));
+        await expect(findExistingObjects(ctx, [{ pgmid: 'R3TR', object: 'CLAS', objName: 'ZCL', devclass: 'ZROOT' }] as any, true)).rejects.toThrow('read failed');
+        expect(bar.stop).toHaveBeenCalledTimes(1);
+    });
+
+    test('without progress the objects are checked with one call', async () => {
+        (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([]);
+        await findExistingObjects(ctx, Array.from({ length: EXISTING_OBJECTS_CHUNK_SIZE + 1 }, (_, i) => ({ pgmid: 'R3TR', object: 'CLAS', objName: `Z${i}` })) as any);
+        expect(SystemConnector.getExistingObjects).toHaveBeenCalledTimes(1);
+        expect(Logger.progressbar).not.toHaveBeenCalled();
+    });
+});
 
 describe('check-transports existing objects with unknown root devclass', () => {
     const existing = { pgmid: 'R3TR', object: 'CLAS', objName: 'ZCL_FOREIGN', devclass: 'ZOTHER' };
@@ -66,6 +115,7 @@ describe('check-transports existing objects with unknown root devclass', () => {
         for (const method of ['loading', 'log', 'warning', 'error'] as const) {
             jest.spyOn(Logger, method).mockImplementation(() => undefined as never);
         }
+        jest.spyOn(Logger, 'progressbar').mockReturnValue(bar as any);
         (SystemConnector.getObjectsLocks as jest.Mock).mockResolvedValue([]);
         (SystemConnector.getObjectsList as jest.Mock).mockResolvedValue([{ pgmid: 'R3TR', object: 'CLAS' }]);
         (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([existing]);
@@ -83,14 +133,26 @@ describe('check-transports existing objects with unknown root devclass', () => {
         expect(prompt).not.toHaveBeenCalled();
     });
 
+    test('the confirmation is preceded by the list of existing objects, also given as details', async () => {
+        const ctx = context({ noInquirer: false });
+        const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ ow: true } as any);
+        await expect(checkTransports.run(ctx)).resolves.toBeUndefined();
+        const list = '1 object(s) already exist on target system TST';
+        expect(Logger.warning).toHaveBeenCalledWith(`${list}:\nR3TR CLAS ZCL_FOREIGN`, { important: true });
+        expect((Logger.warning as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(prompt.mock.invocationCallOrder[0]);
+        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ name: 'ow', details: expect.objectContaining({ title: list }) }));
+    });
+
     test('non-interactive mode continues when existing objects are explicitly allowed', async () => {
         await expect(checkTransports.run(context({ noInquirer: true, noExistingObjects: true }))).resolves.toBeUndefined();
         expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('1 object(s) already exist'), { important: true });
-        expect((Logger.loading as jest.Mock).mock.calls.map(([message]) => message)).toEqual(expect.arrayContaining([
-            'Checking objects support...',
-            'Checking whether 1 package object already exists...',
-            'Checking ownership of 1 existing object...'
-        ]));
+        expect(Logger.loading).toHaveBeenCalledWith('Checking objects support...');
+        expect((Logger.progressbar as jest.Mock).mock.calls.map(([format]) => format)).toEqual([
+            'Checking existing objects {trmBar} {percentage}% ({value}/{total})',
+            'Checking ownership of existing objects {trmBar} {percentage}% ({value}/{total})'
+        ]);
+        expect(bar.start.mock.calls.map(([total]) => total)).toEqual([1, 1]);
+        expect(bar.stop).toHaveBeenCalledTimes(2);
     });
 
     test('object types the system does not support fail the check', async () => {
@@ -223,6 +285,7 @@ describe('check-transports existing objects on update', () => {
         (SystemConnector.getSubpackages as jest.Mock).mockImplementation(async (devclass: string) =>
             devclass === 'ZROOT' ? [{ devclass: 'ZROOT_SUB' }] : []
         );
+        (SystemConnector.getDevclass as jest.Mock).mockReset();
     });
 
     afterEach(() => {
@@ -249,7 +312,11 @@ describe('check-transports existing objects on update', () => {
             ctx.rawInput.contextData.noInquirer = false;
             const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ overwriteMoved: true } as any);
             await expect(checkTransports.run(ctx)).resolves.toBeUndefined();
-            expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ name: 'overwriteMoved', default: false }));
+            expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
+                name: 'overwriteMoved',
+                default: false,
+                details: { title: '1 object(s) of the installed release were moved outside its SAP packages', text: 'R3TR CLAS ZCL_OWN (now in SAP package ZCUSTOMER)' }
+            }));
             expect(Logger.warning).toHaveBeenCalledWith('1 object(s) of the installed release were moved outside its SAP packages:\nR3TR CLAS ZCL_OWN (now in SAP package ZCUSTOMER)', { important: true });
         });
 
@@ -262,6 +329,36 @@ describe('check-transports existing objects on update', () => {
 
         test('without prompts it is refused', async () => {
             await expect(checkTransports.run(movedContext())).rejects.toThrow('Cannot overwrite objects moved outside pkg: confirm interactively, or install with the noExistingObjects check.');
+        });
+
+        test('an object left in an original SAP package that does not exist on the system is updated without asking', async () => {
+            const ctx = movedContext();
+            ctx.rawInput.contextData.noInquirer = false;
+            jest.spyOn(Logger, 'info').mockImplementation(() => undefined as never);
+            const prompt = jest.spyOn(Inquirer, 'prompt');
+            // tp imported it with the original package of the release, which the install never created
+            (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([{ ...moved, devclass: 'ZROOT' }]);
+            (SystemConnector.getSubpackages as jest.Mock).mockResolvedValue([]);
+            ctx.runtime.update.getDevclass = () => '$ROOT';
+            (SystemConnector.getDevclass as jest.Mock).mockResolvedValue(undefined);
+
+            await expect(checkTransports.run(ctx)).resolves.toBeUndefined();
+
+            expect(prompt).not.toHaveBeenCalled();
+            expect(Logger.warning).not.toHaveBeenCalled();
+            expect(Logger.error).not.toHaveBeenCalled();
+            expect(Logger.info).toHaveBeenCalledWith(expect.stringContaining('1 object(s) are still in the original SAP package(s) ZROOT'));
+            expect(SystemConnector.getDevclass).toHaveBeenCalledWith('ZROOT');
+        });
+
+        test('an object in an original SAP package that exists on the system is still treated as moved', async () => {
+            const ctx = movedContext();
+            (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([{ ...moved, devclass: 'ZROOT' }]);
+            (SystemConnector.getSubpackages as jest.Mock).mockResolvedValue([]);
+            ctx.runtime.update.getDevclass = () => '$ROOT';
+            (SystemConnector.getDevclass as jest.Mock).mockResolvedValue({ devclass: 'ZROOT', parentcl: '' });
+
+            await expect(checkTransports.run(ctx)).rejects.toThrow('Cannot overwrite objects moved outside pkg');
         });
 
         test('an existing object that the installed release did not ship is still refused', async () => {
@@ -568,5 +665,131 @@ describe('check-transports translation and customizing import options', () => {
         expect(importAll.runtime.transports.lang.binaries.trkorr).toEqual('LANG1');
         expect(importAll.runtime.transports.cust.map(o => o.binaries.trkorr)).toEqual(['CUST1', 'CUST2']);
         expect(prompt).not.toHaveBeenCalled();
+    });
+});
+
+describe('check-transports customizing in a client without transports', () => {
+    function context(noInquirer: boolean, importOptions: { noCust?: boolean } = {}, withCust = true, missingBackendApis: string[] = []) {
+        const entries = {
+            DEVC1: { tdevc: [{ devclass: 'ZROOT', parentcl: '' }] },
+            TADIR1: {
+                e071: [{ pgmid: 'R3TR', object: 'CLAS', objName: 'ZCL_NEW' }],
+                tadir: [{ pgmid: 'R3TR', object: 'CLAS', objName: 'ZCL_NEW', devclass: 'ZROOT' }]
+            },
+            CUST1: { e071: [] },
+            CUST2: { e071: [] }
+        };
+        return {
+            missingBackendApis,
+            rawInput: {
+                packageData: {
+                    name: 'pkg',
+                    registry: { transportEntries: jest.fn(async (_name, _version, trkorr) => entries[trkorr]) }
+                },
+                contextData: { noInquirer, systemPackages: [] },
+                installData: {
+                    import: { noLang: true, ...importOptions },
+                    checks: {}
+                }
+            },
+            runtime: {
+                isLocal: false,
+                isTrmServer: false,
+                isTrmRest: false,
+                update: undefined,
+                package: {
+                    data: {
+                        manifest: { name: 'pkg', version: '1.0.0' },
+                        transports: [
+                            { trkorr: 'DEVC1', type: 'DEVC' },
+                            { trkorr: 'TADIR1', type: 'TADIR' },
+                            ...(withCust ? [
+                                { trkorr: 'CUST1', type: 'CUST', description: 'First' },
+                                { trkorr: 'CUST2', type: 'CUST', description: 'Second' }
+                            ] : [])
+                        ]
+                    }
+                },
+                transports: { cust: [] },
+                transportEntries: { tdevct: [] }
+            }
+        } as any;
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        for (const method of ['loading', 'log', 'warning', 'error', 'info'] as const) {
+            jest.spyOn(Logger, method).mockImplementation(() => undefined as never);
+        }
+        jest.spyOn(Inquirer, 'isUi').mockReturnValue(false);
+        (SystemConnector.getObjectsLocks as jest.Mock).mockResolvedValue([]);
+        (SystemConnector.getObjectsList as jest.Mock).mockResolvedValue([{ pgmid: 'R3TR', object: 'CLAS' }]);
+        (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([]);
+        (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '001', cccoractiv: '3' });
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    test('the user can continue without the customizing', async () => {
+        const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ continueWithoutCust: true });
+        const ctx = context(false);
+        await checkTransports.run(ctx);
+        expect(SystemConnector.getClient).toHaveBeenCalledTimes(1);
+        expect(prompt).toHaveBeenCalledTimes(1);
+        const question = prompt.mock.calls[0][0] as any;
+        expect(question.message).toEqual(`Customizing available but not allowed on TST client 001, do you want to continue anyway? (customizing won't be imported)`);
+        expect(question.default).toBe(false);
+        expect(ctx.runtime.transports.cust).toEqual([]);
+        expect(ctx.runtime.skippedCust).toEqual(['CUST1', 'CUST2']);
+        expect(ctx.rawInput.packageData.registry.transportEntries).not.toHaveBeenCalledWith('pkg', '1.0.0', 'CUST1');
+        // as without customizing import: an update keeps the installed customizing, which can't be deleted either
+        expect(ctx.rawInput.installData.import.noCust).toBe(true);
+    });
+
+    test('the install is aborted when the user does not continue', async () => {
+        jest.spyOn(Inquirer, 'prompt').mockResolvedValue({ continueWithoutCust: false });
+        await expect(checkTransports.run(context(false))).rejects.toThrow('Install aborted.');
+        expect(SystemConnector.getObjectsLocks).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['without prompts', true, {}],
+        ['when customizing import is requested', false, { noCust: false }]
+    ])('the install is aborted %s', async (_label, noInquirer, importOptions) => {
+        const prompt = jest.spyOn(Inquirer, 'prompt');
+        await expect(checkTransports.run(context(noInquirer, importOptions))).rejects.toThrow('Customizing available but not allowed on TST client 001');
+        expect(prompt).not.toHaveBeenCalled();
+    });
+
+    test('the client is not checked when customizing is skipped or the release has none', async () => {
+        const prompt = jest.spyOn(Inquirer, 'prompt');
+        const skipped = context(false, { noCust: true });
+        await checkTransports.run(skipped);
+        expect(skipped.runtime.skippedCust).toEqual(['CUST1', 'CUST2']);
+        await checkTransports.run(context(false, {}, false));
+        expect(SystemConnector.getClient).not.toHaveBeenCalled();
+        expect(prompt).not.toHaveBeenCalled();
+    });
+
+    test.each(['', '1', '2'])('customizing is imported when the client setting is "%s"', async cccoractiv => {
+        (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '001', cccoractiv });
+        const ctx = context(true);
+        await checkTransports.run(ctx);
+        expect(ctx.runtime.transports.cust.map(o => o.binaries.trkorr)).toEqual(['CUST1', 'CUST2']);
+        expect(ctx.runtime.skippedCust).toEqual([]);
+    });
+
+    test('a trm-server/trm-rest upgrade from a backend without the client API is not checked', async () => {
+        const ctx = context(true, {}, true, ['trmRest72']);
+        await checkTransports.run(ctx);
+        expect(SystemConnector.getClient).not.toHaveBeenCalled();
+        expect(ctx.runtime.transports.cust.map(o => o.binaries.trkorr)).toEqual(['CUST1', 'CUST2']);
+    });
+
+    test('any other install fails when the client API is missing', async () => {
+        (SystemConnector.getClient as jest.Mock).mockRejectedValue(new Error('Function module /ATRM/GET_CLIENT not found'));
+        await expect(checkTransports.run(context(true))).rejects.toThrow('/ATRM/GET_CLIENT');
     });
 });

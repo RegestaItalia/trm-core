@@ -45,3 +45,4 @@ export * from "./CVERS";
 export * from "./PRDVERS";
 export * from "./CWBNTCUST";
 export * from "./CWBNTHEAD";
+export * from "./T000";

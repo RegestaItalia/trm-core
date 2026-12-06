@@ -197,6 +197,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
         //
     }
 
+    public invalidateMetadata(): void {
+        // REST has no client-side RFC metadata cache
+    }
+
     public async checkConnection(): Promise<boolean> {
         return this._client.checkConnection();
     }
@@ -349,6 +353,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
         return this._client.refreshTransportTmsTxt(trkorr);
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        return this._client.resetTableBuffer(tabname);
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         return this._client.getDotAbapgit(devclass);
     }
@@ -407,6 +415,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
 
     public async getTransportTargets(): Promise<components.TARSYSTEM[]> {
         return this._client.getTransportTargets();
+    }
+
+    public async getClient(): Promise<struct.T000> {
+        return this._client.getClient();
     }
 
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {

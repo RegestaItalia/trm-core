@@ -22,7 +22,9 @@ jest.mock('../../../systemConnector', () => ({
         readTable: jest.fn(async (table: string) => table === 'TCEVERS' ? [{ version: '0001' }] : table === 'TCERELE' ? [{ translayer: 'ZTST' }] : [{ role: 'C' }]),
         addNamespace: jest.fn(),
         getDest: jest.fn(() => 'TST'),
-        deleteTmsTransport: jest.fn()
+        deleteTmsTransport: jest.fn(),
+        resetTableBuffer: jest.fn(),
+        getClient: jest.fn()
     }
 }));
 
@@ -106,6 +108,7 @@ const keys = (list: any[]) => list.map(o => `${o.object} ${o.objName}`).sort();
 
 beforeEach(() => {
     jest.clearAllMocks();
+    (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '100', cccoractiv: '1' });
     MockTransport.existing = new Set();
     MockTransport.customizingKeys = {};
     for (const method of ['loading', 'log', 'info', 'warning', 'error', 'success'] as const) {
@@ -118,6 +121,7 @@ beforeEach(() => {
     (SystemConnector.getObjectsLocks as jest.Mock).mockResolvedValue([]);
     (SystemConnector.getNamespace as jest.Mock).mockResolvedValue(undefined);
     (SystemConnector.getDevclass as jest.Mock).mockResolvedValue(undefined);
+    (SystemConnector.resetTableBuffer as jest.Mock).mockReset();
 });
 
 afterEach(() => {
@@ -191,6 +195,8 @@ describe('planInstalledPackageCleanup', () => {
         const plan = await planInstalledPackageCleanup(context(shipped, { noInquirer: false }), target(shipped, { keptDevclasses: ['ZROOT', 'ZSUB'] }));
 
         expect(prompt).toHaveBeenCalledTimes(1);
+        // UI clients list the objects with the question: the CLI only logs them
+        expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ details: { text: 'R3TR PROG ZLOCAL_A\nR3TR PROG ZLOCAL_B' } }));
         expect(keys(plan.excludeObjects)).toEqual(['PROG ZLOCAL_A', 'PROG ZLOCAL_B']);
         expect(plan.previewObjects).toEqual([]);
     });
@@ -329,6 +335,50 @@ describe('planInstalledPackageCleanup', () => {
 
             expect(plan.customizingSources).toEqual([]);
             expect(plan.previewKeys).toEqual([]);
+            expect(SystemConnector.getClient).not.toHaveBeenCalled();
+        });
+
+        describe('in a client without transports', () => {
+            beforeEach(() => {
+                (SystemConnector.getClient as jest.Mock).mockResolvedValue({ mandt: '001', cccoractiv: '3' });
+                MockTransport.customizingKeys.TSTKCUST1 = [{ table: 'ZCONF', tabkey: '100A' }];
+            });
+
+            test('the user can continue keeping the installed customizing, still recorded on the installation', async () => {
+                const prompt = jest.spyOn(Inquirer, 'prompt').mockResolvedValueOnce({ continueWithoutCust: true } as any);
+
+                const plan = await planInstalledPackageCleanup(custContext(false), target());
+
+                expect(prompt).toHaveBeenCalledWith(expect.objectContaining({
+                    message: `Customizing available but not allowed on TST client 001, do you want to continue anyway? (customizing won't be deleted)`,
+                    default: false
+                }));
+                expect(plan.customizingSources).toEqual([]);
+                expect(plan.previewKeys).toEqual([]);
+                expect(plan.retainedCustomizingSources).toEqual(['TSTKCUST1']);
+            });
+
+            test('the action is aborted when the user does not continue', async () => {
+                jest.spyOn(Inquirer, 'prompt').mockResolvedValueOnce({ continueWithoutCust: false } as any);
+
+                await expect(planInstalledPackageCleanup(custContext(false), target([], { actionName: 'Uninstall' }))).rejects.toThrow('Uninstall aborted.');
+            });
+
+            test('without prompts the action is aborted', async () => {
+                const prompt = jest.spyOn(Inquirer, 'prompt');
+
+                await expect(planInstalledPackageCleanup(custContext(), target())).rejects.toThrow('Customizing available but not allowed on TST client 001');
+                expect(prompt).not.toHaveBeenCalled();
+            });
+
+            test('the client is not checked without installed customizing', async () => {
+                MockTransport.existing.clear();
+                system({ ZROOT: [] });
+
+                await planInstalledPackageCleanup(context([], { noInquirer: true }), target());
+
+                expect(SystemConnector.getClient).not.toHaveBeenCalled();
+            });
         });
     });
 });
@@ -541,7 +591,8 @@ describe('backupInstalledPackage when the SAP package API is unsupported', () =>
 
     test.each([
         ['DYN_CALL_PARAM_NOT_FOUND', unsupported()],
-        ['an exception without a message', new ClientError('TRM_RFC_EXCEPTION', { class: '', no: '000' }, ' Type:E Number:000', '/ATRM/CREATE_PACKAGE')]
+        ['an exception without a message', new ClientError('TRM_RFC_EXCEPTION', { class: '', no: '000' }, ' Type:E Number:000', '/ATRM/CREATE_PACKAGE')],
+        ['no task to record the package (TK 599)', new ClientError('TRM_RFC_EXCEPTION', { class: 'TK', no: '599' }, 'No task for editing objects can be determined', '/ATRM/CREATE_PACKAGE')]
     ])('%s: local objects stay in their packages, neither backed up nor moved, and the action goes on', async (_label, error) => {
         const tadir = new MockTransport('TSTKBKP1');
         (Transport.createToc as jest.Mock).mockResolvedValueOnce(tadir);
@@ -745,6 +796,47 @@ describe('cleanup revert', () => {
 
         expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('SAP package $ROOT can\'t be recreated'), { important: true });
         expect(Transport.upload).toHaveBeenCalledWith('TSTKBKP1', expect.anything());
+    });
+
+    test('the table buffers are reset after the backups are re-imported, before the TADIR rows are restored', async () => {
+        const ctx = context([]);
+        ctx.revert.backup = { tadir: { binaries: { trkorr: 'TSTKBKP1', binaries: {} } } };
+        ctx.revert.cleanupOriginalTadir = [obj('CLAS', 'Z_CLASS', 'ZROOT')];
+        (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([obj('CLAS', 'Z_CLASS', 'ZSTAGING')]);
+        const order: string[] = [];
+        (Transport.upload as jest.Mock).mockImplementation(async () => {
+            order.push('restore');
+            return { import: jest.fn().mockResolvedValue(0) };
+        });
+        (SystemConnector.resetTableBuffer as jest.Mock).mockImplementation(async (tabname: string) => { order.push(`reset ${tabname}`); });
+        (SystemConnector.tadirInterface as jest.Mock).mockImplementation(async () => { order.push('tadir'); });
+
+        await restoreCleanupBackups(ctx);
+
+        expect(order).toEqual(['restore', 'reset TDEVC', 'reset TADIR', 'tadir']);
+    });
+
+    test('a table buffer reset failing after the backups are restored only warns: the TADIR rows are still restored', async () => {
+        const ctx = context([]);
+        ctx.revert.backup = { tadir: { binaries: { trkorr: 'TSTKBKP1', binaries: {} } } };
+        ctx.revert.cleanupOriginalTadir = [obj('CLAS', 'Z_CLASS', 'ZROOT')];
+        (SystemConnector.getExistingObjects as jest.Mock).mockResolvedValue([obj('CLAS', 'Z_CLASS', 'ZSTAGING')]);
+        (Transport.upload as jest.Mock).mockResolvedValue({ import: jest.fn().mockResolvedValue(0) });
+        (SystemConnector.resetTableBuffer as jest.Mock).mockRejectedValue(new Error('reset failed'));
+
+        await expect(restoreCleanupBackups(ctx)).resolves.toBeUndefined();
+
+        expect(SystemConnector.resetTableBuffer).toHaveBeenCalledTimes(2);
+        expect(SystemConnector.tadirInterface).toHaveBeenCalled();
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining("Couldn't reset the table buffers of TDEVC, TADIR"));
+    });
+
+    test('no backup to restore: the table buffers are not reset', async () => {
+        const ctx = context([]);
+
+        await restoreCleanupBackups(ctx);
+
+        expect(SystemConnector.resetTableBuffer).not.toHaveBeenCalled();
     });
 
     test('a real error recreating a local package is thrown after the backups are restored', async () => {

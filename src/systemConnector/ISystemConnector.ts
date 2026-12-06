@@ -36,6 +36,7 @@ export interface ISystemConnector extends ISystemConnectorBase {
     connect: (silent: boolean) => Promise<void>,
     closeConnection: () => Promise<void>,
     checkConnection: () => Promise<boolean>,
+    invalidateMetadata: () => void,
     ping: () => Promise<string>,
     getFileSystem: () => Promise<struct.FILESYS>,
     getDirTrans: () => Promise<components.PFEVALUE>,
@@ -73,6 +74,7 @@ export interface ISystemConnector extends ISystemConnectorBase {
     getMessage: (data: SapMessage) => Promise<string>,
     deleteTmsTransport: (trkorr: components.TRKORR, system: components.TMSSYSNAM) => Promise<void>,
     refreshTransportTmsTxt: (trkorr: components.TRKORR) => Promise<void>,
+    resetTableBuffer: (tabname: components.TABNAME) => Promise<void>,
     getDotAbapgit: (devclass: components.DEVCLASS) => Promise<Buffer>,
     getAbapgitSource: (devclass: components.DEVCLASS) => Promise<{zip: Buffer, objects: struct.ZTY_SER_OBJ[]}>,
     getTransportEntries: (trkorr: components.TRKORR) => Promise<TransportEntries>,
@@ -85,7 +87,8 @@ export interface ISystemConnector extends ISystemConnectorBase {
     getTransportImportStatus: (trkorr: components.TRKORR, system: components.TMSSYSNAM) => Promise<struct.TPSTAT>,
     getObjectsLocks: (objects: struct.TADIR_KEY[]) => Promise<struct.ZTRM_OBJ_LOCK[]>,
     updateTrmPackageData: (data: TrmPackageUpdateData) => Promise<void>,
-    getTransportTargets:() => Promise<components.TARSYSTEM[]>
+    getTransportTargets:() => Promise<components.TARSYSTEM[]>,
+    getClient: () => Promise<struct.T000>
     getTransportLayers: (target: components.TARSYSTEM) => Promise<components.DEVLAYER[]>,
     acquireActionLocks: (keys: ActionLockKey[], ownerToken: string, actionName: string) => Promise<void>,
     releaseActionLocks: (keys: ActionLockKey[], ownerToken: string) => Promise<void>,

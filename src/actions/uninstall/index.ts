@@ -28,6 +28,13 @@ export type UninstallActionInputContextData = {
      * Disable interactive prompts. Any required choice without an explicit value then causes an error.
      */
     noInquirer?: boolean;
+
+    /**
+     * Local folder for the tp logs of a failed import. When an import fails (ignored failures included, see
+     * `ignoreImportErrors`), every step log of the import is saved in a new subfolder named by a UUID, and the
+     * error tells where. Without it the error still tells the error lines of the logs, but they aren't saved.
+     */
+    transLogFolder?: string;
 }
 
 /** Options controlling package uninstall validation. */
@@ -156,6 +163,8 @@ export interface UninstallWorkflowContext extends IActionContext {
     lockScope?: ActionLockScope,
     /** From `uninstallData.ignoreImportErrors`: imports from return code 8 are logged instead of failing. */
     ignoreImportErrors?: boolean,
+    /** From `contextData.transLogFolder`: where the logs of a failed import are saved. */
+    transLogFolder?: string,
     /** Original action input; optional groups are normalized during initialization. */
     rawInput: UninstallActionInput,
     /** Other packages uninstalled by the same run (the packages it's installed under, and their nested ones): they're not dependants. */
@@ -240,7 +249,8 @@ async function runUninstall(inputData: UninstallActionInput, retainRollback: boo
     const lockScope = parentLockScope || new ActionLockScope(WORKFLOW_NAME);
     const context: UninstallWorkflowContext = {
         rawInput: inputData, lockScope, uninstallingPackages,
-        ignoreImportErrors: !!inputData.uninstallData?.ignoreImportErrors
+        ignoreImportErrors: !!inputData.uninstallData?.ignoreImportErrors,
+        transLogFolder: inputData.contextData?.transLogFolder
     };
     await lockScope.acquire([packageLockResource(inputData.packageData.registry, inputData.packageData.name)]);
     const actionLogInfo = {

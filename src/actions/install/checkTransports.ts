@@ -5,8 +5,8 @@ import { TrmTransportIdentifier } from "../../transport";
 import { Inquirer } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
 import { E071, TADIR, TDEVC, TransportEntries } from "../../client";
-import { adjustTrmServerRestDevclass, getPackageHierarchy } from "../../commons";
-import { getOwningInstallation, logObjectsLocks, TRM_FIXED_TADIR_TRANSPORTS } from "../commons/utils";
+import { adjustTrmServerRestDevclass, getPackageHierarchy, progressBar } from "../../commons";
+import { continueWithoutCustomizing, getOwningInstallation, logObjectsLocks, TRM_FIXED_TADIR_TRANSPORTS } from "../commons/utils";
 import { TrmPackage } from "../../trmPackage";
 import { createHash } from "crypto";
 
@@ -25,8 +25,41 @@ export async function checkObjectsLocks(e071: E071[]): Promise<void> {
     }
 }
 
-/** Returns the objects of the release that already exist on the target system. */
-export async function findExistingObjects(context: InstallWorkflowContext, tadir: TADIR[]): Promise<TADIR[]> {
+/**
+ * Returns the objects whose SAP package is one of the release's original SAP packages (`releaseTdevc`) and doesn't
+ * exist on the system. tp imports objects with their original package, and the install then assigns them to the
+ * install packages: such objects are left over by an install that didn't finish that assignment.
+ */
+export async function findUnassignedObjects(objects: TADIR[], releaseTdevc: TDEVC[]): Promise<TADIR[]> {
+    const normalize = (devclass: string | undefined) => (devclass || '').trim().toUpperCase();
+    const originals = new Set(releaseTdevc.map(o => normalize(o.devclass)).filter(Boolean));
+    // objects share few SAP packages: look each one up once
+    const missing = new Map<string, Promise<boolean>>();
+    const unassigned: TADIR[] = [];
+    for (const o of objects) {
+        const devclass = normalize(o.devclass);
+        if (!originals.has(devclass)) {
+            continue;
+        }
+        if (!missing.has(devclass)) {
+            missing.set(devclass, SystemConnector.getDevclass(devclass).then(tdevc => !tdevc));
+        }
+        if (await missing.get(devclass)) {
+            unassigned.push(o);
+        }
+    }
+    return unassigned;
+}
+
+/** Objects checked with one existence call while the progress is shown, by connector kind. */
+export const EXISTING_OBJECTS_CHUNK_SIZE = 100;
+export const EXISTING_OBJECTS_BULK_CHUNK_SIZE = 1000;
+
+/**
+ * Returns the objects of the release that already exist on the target system.
+ * With `showProgress` the objects are checked in chunks and a progress bar follows them.
+ */
+export async function findExistingObjects(context: InstallWorkflowContext, tadir: TADIR[], showProgress: boolean = false): Promise<TADIR[]> {
     const checkTadir = tadir.map(o => {
         return {
             ...o, ...{
@@ -34,11 +67,31 @@ export async function findExistingObjects(context: InstallWorkflowContext, tadir
             }
         }
     });
-    if (!SystemConnector.getSupportedBulk().getExistingObjects) {
-        return SystemConnector.getExistingObjects(checkTadir);
-    } else {
-        return SystemConnector.getExistingObjectsBulk(checkTadir);
+    const bulk = SystemConnector.getSupportedBulk().getExistingObjects;
+    const getExisting = (objects: TADIR[]) => bulk ? SystemConnector.getExistingObjectsBulk(objects) : SystemConnector.getExistingObjects(objects);
+    if (!showProgress) {
+        return getExisting(checkTadir);
     }
+    // objects of the same type are read together: chunks keep them together
+    const typeKey = (o: TADIR) => `${o.pgmid.trim().toUpperCase()} ${o.object.trim().toUpperCase()}`;
+    const sorted = [...checkTadir].sort((a, b) => typeKey(a).localeCompare(typeKey(b)));
+    const chunkSize = bulk ? EXISTING_OBJECTS_BULK_CHUNK_SIZE : EXISTING_OBJECTS_CHUNK_SIZE;
+    const existing: TADIR[] = [];
+    const bar = progressBar('Checking existing objects {bar} {percentage}% ({value}/{total})');
+    bar.start(sorted.length, 0);
+    try {
+        for (let i = 0; i < sorted.length; i += chunkSize) {
+            const chunk = sorted.slice(i, i + chunkSize);
+            existing.push(...await getExisting(chunk));
+            bar.update(i + chunk.length);
+        }
+    } finally {
+        bar.stop();
+    }
+    // returned in the order of the release objects
+    const objectKey = (o: TADIR) => `${typeKey(o)} ${o.objName.trim().toUpperCase()}`;
+    const order = new Map(checkTadir.map((o, index) => [objectKey(o), index]));
+    return existing.sort((a, b) => (order.get(objectKey(a)) ?? 0) - (order.get(objectKey(b)) ?? 0));
 }
 
 /**
@@ -48,6 +101,29 @@ export async function findExistingObjects(context: InstallWorkflowContext, tadir
  */
 export function existenceCheckObjects(tadir: TADIR[]): TADIR[] {
     return tadir.filter(o => !(o.pgmid.trim().toUpperCase() === 'R3TR' && o.object.trim().toUpperCase() === 'DEVC'));
+}
+
+/**
+ * Checks that the release customizing can be imported: the client must allow transports. When it doesn't,
+ * the user can continue without it, which also keeps the customizing of the installed release (as with
+ * `noCust`), or abort; without prompts, or when customizing import was requested (`noCust` false), the
+ * install is aborted.
+ */
+async function canImportCustomizing(context: InstallWorkflowContext): Promise<boolean> {
+    const withoutCustomizing = await continueWithoutCustomizing(context, {
+        ask: !context.rawInput.contextData.noInquirer && context.rawInput.installData.import.noCust !== false,
+        consequence: 'the customizing could be neither added to the landscape transport nor removed by a rollback',
+        outcome: `customizing won't be imported`,
+        hint: 'Install without customizing, or from a client that allows transports.',
+        abortMessage: 'Install aborted.'
+    });
+    if (!withoutCustomizing) {
+        return true;
+    }
+    Logger.info(`Customizing of ${context.rawInput.packageData.name} won't be imported${context.runtime.update ? ', the installed customizing is kept' : ''}`);
+    // as if installed without customizing: an update keeps the installed customizing, which can't be deleted either
+    context.rawInput.installData.import.noCust = true;
+    return false;
 }
 
 /** Labels a customizing transport by number, so transports with the same description can be told apart. */
@@ -110,7 +186,10 @@ export const checkTransports: Step<InstallWorkflowContext> = {
         //2- fill cust import
         const custTransports = context.runtime.package.data.transports.filter(o => o.type === TrmTransportIdentifier.CUST);
         let skippedCust: string[] = [];
-        if (context.rawInput.installData.import.noCust === undefined) {
+        const custNotAllowed = custTransports.length > 0 && !context.rawInput.installData.import.noCust && !(await canImportCustomizing(context));
+        if (custNotAllowed) {
+            skippedCust = custTransports.map(o => o.trkorr);
+        } else if (context.rawInput.installData.import.noCust === undefined) {
             if (!context.rawInput.contextData.noInquirer && Inquirer.isUi()) {
                 if (custTransports.length > 0) {
                     const importCust: string[] = (await Inquirer.prompt({
@@ -302,29 +381,33 @@ export const checkTransports: Step<InstallWorkflowContext> = {
 
         //8- check objects existance
         const checkedTadir = existenceCheckObjects(mergedTADIR);
-        Logger.loading(`Checking whether ${checkedTadir.length} package object${checkedTadir.length === 1 ? '' : 's'} already exist${checkedTadir.length === 1 ? 's' : ''}...`);
-        const existingObjects = checkedTadir.length > 0 ? await findExistingObjects(context, checkedTadir) : [];
+        const existingObjects = checkedTadir.length > 0 ? await findExistingObjects(context, checkedTadir, true) : [];
         // lock-resources checks again, once locked, that no other object appeared
         context.runtime.existingObjects = existingObjects;
         Logger.log(`TADIR object that already exist in system: ${JSON.stringify(existingObjects)}`, true);
         //if updating and existing object is part of the package (devclass in hierarchy) ok, else throw error
         if (existingObjects.length > 0) {
             // Name the installed TRM package that contains each existing object: it can't be taken over silently.
-            Logger.loading(`Checking ownership of ${existingObjects.length} existing object${existingObjects.length === 1 ? '' : 's'}...`);
             const owners = new Map<TADIR, string>();
             // objects share few SAP packages: look each one up once
             const packageOwners = new Map<string, Promise<TrmPackage | undefined>>();
-            for (const o of existingObjects) {
-                if (!o.devclass) {
-                    continue;
+            const ownershipBar = progressBar('Checking ownership of existing objects {bar} {percentage}% ({value}/{total})');
+            ownershipBar.start(existingObjects.length, 0);
+            try {
+                for (const [index, o] of existingObjects.entries()) {
+                    if (o.devclass) {
+                        if (!packageOwners.has(o.devclass)) {
+                            packageOwners.set(o.devclass, getOwningInstallation(o.devclass, context.rawInput.contextData.systemPackages || [], context.runtime.update));
+                        }
+                        const owner = await packageOwners.get(o.devclass);
+                        if (owner) {
+                            owners.set(o, owner.packageName);
+                        }
+                    }
+                    ownershipBar.update(index + 1);
                 }
-                if (!packageOwners.has(o.devclass)) {
-                    packageOwners.set(o.devclass, getOwningInstallation(o.devclass, context.rawInput.contextData.systemPackages || [], context.runtime.update));
-                }
-                const owner = await packageOwners.get(o.devclass);
-                if (owner) {
-                    owners.set(o, owner.packageName);
-                }
+            } finally {
+                ownershipBar.stop();
             }
             const label = (o: TADIR) => `${o.pgmid} ${o.object} ${o.objName}${owners.has(o) ? ` (TRM package ${owners.get(o)})` : ''}`;
             const ownerNames = [...new Set(owners.values())];
@@ -339,13 +422,23 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                     const rootDevclass = rootPackage.getDevclass();
                     if (rootDevclass) {
                         const subpackages = (await SystemConnector.getSubpackages(rootDevclass)).map(o => o.devclass);
-                        const outside = existingObjects.filter(o => {
+                        const inUpdatedPackage = existingObjects.filter(o => {
                             if (subpackages.includes(o.devclass) || rootDevclass === o.devclass) {
                                 Logger.log(`${o.pgmid} ${o.object} ${o.objName} already in system but devclass ${o.devclass} is part of the same trm package in update`, true);
                                 return false;
                             }
                             return true;
                         });
+                        // Objects still assigned to an original SAP package of the release that doesn't exist on the
+                        // system: tp imported them with it, and the install didn't reassign them to the install packages
+                        // (e.g. it read a stale TADIR buffer). Nobody moved them: the update reassigns them.
+                        const unassigned = await findUnassignedObjects(inUpdatedPackage.filter(o => !owners.has(o)), mergedTDEVC);
+                        if (unassigned.length > 0) {
+                            const unassignedPackages = [...new Set(unassigned.map(o => o.devclass))].join(', ');
+                            Logger.info(`${unassigned.length} object(s) are still in the original SAP package(s) ${unassignedPackages}, which don't exist on ${SystemConnector.getDest()}: a previous install didn't finish assigning them to the install packages, this update does`);
+                            unassigned.forEach(o => Logger.log(`${o.pgmid} ${o.object} ${o.objName} already in system in missing original devclass ${o.devclass}: reassigned by the update`, true));
+                        }
+                        const outside = inUpdatedPackage.filter(o => !unassigned.includes(o));
                         // Objects of the installed release that the customer moved to another (non-TRM) SAP package:
                         // overwriting them moves them back, so it can be confirmed. Anything else can't be taken over.
                         const installedKeys = new Set(outside.length > 0 && rootPackage.getTransport()
@@ -366,7 +459,8 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                         }
                         if (movedOut.length > 0 && !noExistingObjects) {
                             const movedList = movedOut.map(o => `${o.pgmid} ${o.object} ${o.objName} (now in SAP package ${o.devclass})`).join('\n');
-                            Logger.warning(`${movedOut.length} object(s) of the installed release were moved outside its SAP packages:\n${movedList}`, { important: true });
+                            const movedReason = `${movedOut.length} object(s) of the installed release were moved outside its SAP packages`;
+                            Logger.warning(`${movedReason}:\n${movedList}`, { important: true });
                             if (context.rawInput.contextData.noInquirer) {
                                 throw new Error(`Cannot overwrite objects moved outside ${rootPackage.packageName}: confirm interactively, or install with the noExistingObjects check.`);
                             }
@@ -374,7 +468,8 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                                 name: 'overwriteMoved',
                                 type: 'confirm',
                                 message: `Overwrite them and move them back into the SAP packages of ${rootPackage.packageName}?`,
-                                default: false
+                                default: false,
+                                details: { title: movedReason, text: movedList }
                             });
                             if (!overwriteMoved) {
                                 throw new Error(`Install aborted.`);
@@ -387,11 +482,15 @@ export const checkTransports: Step<InstallWorkflowContext> = {
                             //can't confirm the overwrite without a prompt: fail closed
                             throw new Error(`Couldn't determine root SAP package for "${rootPackage.packageName}", ${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}:\n${sObjs}`);
                         } else {
+                            //the CLI shows only the question: list the objects before it
+                            const existingReason = `${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}`;
+                            Logger.warning(`${existingReason}:\n${sObjs}`, { important: true });
                             const ow = (await Inquirer.prompt({
                                 message: `Couldn't determine root SAP package for "${rootPackage.packageName}", ${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}. Continue?`,
                                 type: 'confirm',
                                 name: 'ow',
-                                default: true
+                                default: true,
+                                details: { title: existingReason, text: sObjs }
                             })).ow;
                             if (!ow) {
                                 throw new Error(`${existingObjects.length} object(s) already exist on target system ${SystemConnector.getDest()}:\n${sObjs}`);
