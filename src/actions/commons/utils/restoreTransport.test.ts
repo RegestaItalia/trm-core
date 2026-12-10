@@ -89,7 +89,7 @@ describe('restore and revert of transports', () => {
     });
 
     test('a restore of the running action is recorded as such, after its import', async () => {
-        const writer = { logActionStart: jest.fn().mockResolvedValue(undefined), logActionEnd: jest.fn().mockResolvedValue(undefined), logTransportEvents: jest.fn().mockResolvedValue(undefined) };
+        const writer = { logActionStart: jest.fn().mockResolvedValue(undefined), logActionEnd: jest.fn().mockResolvedValue(undefined), logTransportEvents: jest.fn().mockResolvedValue(undefined), logActionOutput: jest.fn().mockResolvedValue(undefined) };
         setActionLogWriter(writer);
         try {
             restored.import.mockResolvedValue(4);

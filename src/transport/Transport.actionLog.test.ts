@@ -30,7 +30,8 @@ describe('Transport action log', () => {
         writer = {
             logActionStart: jest.fn().mockResolvedValue(undefined),
             logActionEnd: jest.fn().mockResolvedValue(undefined),
-            logTransportEvents: jest.fn().mockResolvedValue(undefined)
+            logTransportEvents: jest.fn().mockResolvedValue(undefined),
+            logActionOutput: jest.fn().mockResolvedValue(undefined)
         };
         setActionLogWriter(writer);
     });

@@ -2,6 +2,7 @@ import { TRKORR, DEVCLASS, TDEVC, TADIR, PGMID, TROBJTYPE, SOBJ_NAME, ClientErro
 import { AbstractRegistry } from "../registry";
 import { TrmPackage } from "../trmPackage";
 import { ISystemConnector, TrmPackageMetadataRestoreData, TrmPackageUpdateData } from "./ISystemConnector";
+import { redactSecrets } from "../commons/redactArgv";
 import { InstallPackage } from "./InstallPackage";
 import { InstallTransport } from "./InstallTransport";
 import { SapMessage } from "../client/SapMessage";
@@ -9,7 +10,7 @@ import * as components from "../client/components";
 import * as struct from "../client/struct";
 import { SystemConnectorSupportedBulk } from "./SystemConnectorSupportedBulk";
 import { ObjectDependencies, PackageDependencies } from "../dependencies";
-import { ActionLockKey, ActionLogEvent, ActionLogStart, ActionLogStatus } from "./ActionLock";
+import { ActionLockKey, ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./ActionLock";
 import { ValueHelpContext, ValueHelpPage } from "trm-commons";
 import { TrmManifestEngineTableCondition } from "../manifest";
 import type { SystemInfo } from "./SystemInfo";
@@ -42,6 +43,11 @@ export namespace SystemConnector {
     export async function logTransportEvents(actionId: string, events: ActionLogEvent[]): Promise<void> {
         await checkSystemConnector();
         return systemConnector.logTransportEvents(actionId, events);
+    }
+
+    export async function logActionOutput(actionId: string, lines: ActionLogOutputLine[]): Promise<void> {
+        await checkSystemConnector();
+        return systemConnector.logActionOutput(actionId, lines);
     }
 
     /** Connection checks are repeated at most this often: every API call failing on a lost connection anyway. */
@@ -607,9 +613,28 @@ export namespace SystemConnector {
 
 }
 
+/** Connection of a system connector for the session log: type, connection data, system and user, never logon secrets. */
+function describeConnection(connector: ISystemConnector | undefined): string | undefined {
+    if (!connector) {
+        return undefined;
+    }
+    const attempt = (fn: () => any): string => {
+        try {
+            const value = fn();
+            return value === undefined || value === null || value === '' ? 'unknown' : (typeof value === 'string' ? value : JSON.stringify(value));
+        } catch {
+            return 'unknown';
+        }
+    };
+    const type = connector.constructor?.name || 'unknown';
+    return `${type} ${attempt(() => redactSecrets(connector.getConnectionData()))}, system ${attempt(() => connector.getDest())}, user ${attempt(() => connector.getLogonUser())}`;
+}
+
 // Transport events of TRM actions go to the SAP action log (transaction /ATRM/LOG) through the system connector.
 setActionLogWriter({
     logActionStart: (action) => SystemConnector.logActionStart(action),
     logActionEnd: (actionId, status, version) => SystemConnector.logActionEnd(actionId, status, version),
-    logTransportEvents: (actionId, events) => SystemConnector.logTransportEvents(actionId, events)
+    logTransportEvents: (actionId, events) => SystemConnector.logTransportEvents(actionId, events),
+    logActionOutput: (actionId, lines) => SystemConnector.logActionOutput(actionId, lines),
+    describeConnection: () => describeConnection(SystemConnector.systemConnector)
 });

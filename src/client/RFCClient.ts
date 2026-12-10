@@ -9,7 +9,8 @@ import { TrmPackageMetadataRestoreData, TrmPackageUpdateData } from "../systemCo
 import { TransportEntries } from "./TransportEntries";
 import { SystemRuntimeInfo } from "./SystemRuntimeInfo";
 import { ActionLockKey } from "./struct/ActionLockKey";
-import { ActionLogEvent, ActionLogStart, ActionLogStatus } from "./struct/ActionLog";
+import { ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./struct/ActionLog";
+import { actionLogOutputRow } from "./actionLogOutputRow";
 import { actionLogEventRow } from "./actionLogEventRow";
 import { logMessageLog, parseMessageLog } from "./messageLog";
 import { getErrorMessage } from "../commons/getErrorMessage";
@@ -103,6 +104,13 @@ export class RFCClient implements IClient {
         await this._call("/ATRM/LOG_TR_EVENTS", {
             action_id: actionId,
             events: events.map(actionLogEventRow)
+        });
+    }
+
+    public async logActionOutput(actionId: string, lines: ActionLogOutputLine[]): Promise<void> {
+        await this._call("/ATRM/LOG_ACTION_OUTPUT", {
+            action_id: actionId,
+            lines: lines.map(actionLogOutputRow)
         });
     }
     protected _rfcClient: any;

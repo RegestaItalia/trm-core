@@ -1,15 +1,17 @@
 import { Logger } from "trm-commons";
-import { ActionLogWriter, assignTransportRole, currentActionLog, markActionRolledBack, recordTransportEvent, recordTransportImports, runWithActionLog, setActionLogWriter, startActionLog } from "./ActionLog";
+import { ACTION_OUTPUT_CHUNK_SIZE, ActionLogWriter, assignTransportRole, currentActionLog, markActionRolledBack, recordTransportEvent, recordTransportImports, runWithActionLog, setActionLogWriter, startActionLog } from "./ActionLog";
 import { transportRole } from "./transportRole";
 import { logRegistry } from "./logRegistry";
 import { setSessionId } from "../commons/session";
+import { clearActionOutput } from "./ActionOutput";
 import { RegistryType } from "../registry/RegistryType";
 
 function writer(): jest.Mocked<ActionLogWriter> {
     return {
         logActionStart: jest.fn().mockResolvedValue(undefined),
         logActionEnd: jest.fn().mockResolvedValue(undefined),
-        logTransportEvents: jest.fn().mockResolvedValue(undefined)
+        logTransportEvents: jest.fn().mockResolvedValue(undefined),
+        logActionOutput: jest.fn().mockResolvedValue(undefined)
     };
 }
 
@@ -21,6 +23,7 @@ describe("action log", () => {
         w = writer();
         setActionLogWriter(w);
         setSessionId("session-1");
+        clearActionOutput();
         warning = jest.spyOn(Logger, "warning").mockImplementation(() => undefined as never);
     });
 
@@ -142,6 +145,71 @@ describe("action log", () => {
 
         expect(w.logActionStart).toHaveBeenCalledTimes(1);
         expect(w.logActionStart.mock.calls[0][0].parentActionId).toBeUndefined();
+    });
+
+    test("an action that isn't a child sends what the session logged after it ends, its children's lines included", async () => {
+        Logger.log("before the action", true);
+        await runWithActionLog({ actionName: "install", packageName: "parent" }, async () => {
+            Logger.info("installing parent");
+            await runWithActionLog({ actionName: "install", packageName: "child" }, async () => {
+                Logger.info("installing child");
+            });
+            expect(w.logActionOutput).not.toHaveBeenCalled();
+        });
+
+        const rootId = w.logActionStart.mock.calls[0][0].actionId;
+        expect(w.logActionOutput).toHaveBeenCalledTimes(1);
+        expect(w.logActionOutput.mock.calls[0][0]).toBe(rootId);
+        const texts = w.logActionOutput.mock.calls[0][1].map(row => row.text);
+        expect(texts).toEqual(expect.arrayContaining([
+            expect.stringContaining("before the action"),
+            expect.stringContaining("installing parent"),
+            expect.stringContaining("installing child")
+        ]));
+        // the action is ended before its output is sent: a failed output never loses the status
+        expect(w.logActionEnd.mock.invocationCallOrder[1]).toBeLessThan(w.logActionOutput.mock.invocationCallOrder[0]);
+    });
+
+    test("a failed action adds its error to its output", async () => {
+        await expect(runWithActionLog({ actionName: "publish" }, async () => { throw new Error("registry down"); })).rejects.toThrow("registry down");
+
+        const rows = w.logActionOutput.mock.calls[0][1];
+        const error = rows.find(row => row.lineType === "ERR " && !row.cont);
+        expect(error?.text).toContain("Error: registry down");
+    });
+
+    test("the output is sent in chunks", async () => {
+        await runWithActionLog({ actionName: "install" }, async () => {
+            for (let i = 0; i < ACTION_OUTPUT_CHUNK_SIZE + 5; i++) {
+                Logger.log(`line ${i}`, true);
+            }
+        });
+
+        expect(w.logActionOutput.mock.calls.length).toBe(2);
+        expect(w.logActionOutput.mock.calls[0][1]).toHaveLength(ACTION_OUTPUT_CHUNK_SIZE);
+    });
+
+    test("a failed output warns once, after the action ended", async () => {
+        w.logActionOutput.mockRejectedValue(new Error("FM not found."));
+
+        await expect(runWithActionLog({ actionName: "install" }, async () => {
+            Logger.info("installing");
+            return "done";
+        })).resolves.toBe("done");
+
+        expect(w.logActionEnd).toHaveBeenCalledTimes(1);
+        expect(w.logActionOutput).toHaveBeenCalledTimes(1);
+        expect(warning).toHaveBeenCalledTimes(1);
+        expect(warning.mock.calls[0][0]).toBe("Could not save the full log of the TRM action on the system (transaction /ATRM/LOG): FM not found.");
+    });
+
+    test("an action without output, e.g. a backend upgrade, writes the action log only", async () => {
+        await runWithActionLog({ actionName: "install", outputEnabled: false }, async () => {
+            Logger.info("installing");
+        });
+
+        expect(w.logActionEnd).toHaveBeenCalledTimes(1);
+        expect(w.logActionOutput).not.toHaveBeenCalled();
     });
 
     test("events outside an action are not recorded", async () => {

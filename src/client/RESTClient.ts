@@ -12,7 +12,8 @@ import { TransportEntries } from "./TransportEntries";
 import { SystemRuntimeInfo } from "./SystemRuntimeInfo";
 import { normalizeSystemLevel } from "../systemConnector/SystemInfo";
 import { ActionLockKey } from "./struct/ActionLockKey";
-import { ActionLogEvent, ActionLogStart, ActionLogStatus } from "./struct/ActionLog";
+import { ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./struct/ActionLog";
+import { actionLogOutputRow } from "./actionLogOutputRow";
 import { actionLogEventRow } from "./actionLogEventRow";
 import { logMessageLog, parseMessageLog } from "./messageLog";
 import { Agent as HttpsAgent } from "https";
@@ -68,6 +69,13 @@ export class RESTClient implements IClient {
         await this._axiosInstance.post('/log_tr_events', {
             action_id: actionId,
             events: events.map(actionLogEventRow)
+        });
+    }
+
+    public async logActionOutput(actionId: string, lines: ActionLogOutputLine[]): Promise<void> {
+        await this._axiosInstance.post('/log_action_output', {
+            action_id: actionId,
+            lines: lines.map(actionLogOutputRow)
         });
     }
     protected _axiosInstance: AxiosInstance;

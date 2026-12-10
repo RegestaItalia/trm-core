@@ -22,7 +22,10 @@ export const TRM_BACKEND_APIS = {
     trmRest71: { rest: '7.1.0' },
     /** Table buffer reset (TDEVC and TADIR after an import). */
     trmServer82: { server: '8.2.0', rest: '7.1.0' },
-    /** Client the backend works in, with its change and transport setting (customizing check on install). */
+    /**
+     * Client the backend works in, with its change and transport setting (customizing check on install).
+     * Full output of an action in the application log (/ATRM/LOG_ACTION_OUTPUT, SLG1).
+     */
     trmRest72: { server: '8.2.0', rest: '7.2.0' }
 } as const;
 
