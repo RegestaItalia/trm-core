@@ -59,3 +59,18 @@ export function setHostInfo(hostInfo: HostInfo): void {
 export function getHostInfo(): HostInfo | undefined {
     return _hostInfo;
 }
+
+var _actionOutputEnabled = true;
+
+/**
+ * Whether the full log of each TRM action is saved on the system (application log, transaction /ATRM/LOG).
+ * On by default; when off, the action log itself is still written.
+ */
+export function setActionOutputEnabled(enabled: boolean): void {
+    _actionOutputEnabled = enabled !== false;
+}
+
+/** Whether the full log of each TRM action is saved on the system. */
+export function isActionOutputEnabled(): boolean {
+    return _actionOutputEnabled;
+}

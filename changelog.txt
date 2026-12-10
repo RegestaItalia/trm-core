@@ -14,6 +14,7 @@ Legend
 + full log of an action on SAP: what the session logged until an install, uninstall or publish ended (the same lines as the CLI log file, debug included, whatever the logger) is saved in the SAP application log (transaction SLG1, object /ATRM/LOG, subobject ACTION, external number = action ID) and opens from the action in transaction /ATRM/LOG ("Full log"). Kept 7 days by default (TVARVC parameter /ATRM/LOG_RETENTION_DAYS). The log of a dependency install is part of the log of the action that started it. A failed action adds its error. Best-effort: a failed save is a warning, the action outcome doesn't change (trm-server 8.2.0, trm-rest 7.2.0; skipped on a trm-server/trm-rest upgrade from a backend without it)
 + session environment, logged as debug messages at the first action (CLI log file and full log): host application and version, trm-core and trm-commons versions, Node.js, OS, OS user, hostname, command line (secrets masked), plugins with versions, connection (type, connection data, system, user)
 + setHostInfo, getHostInfo: the application running trm-core (name, version, command line, its secret options)
++ setActionOutputEnabled, isActionOutputEnabled: whether the full log of an action is saved on SAP (on by default); when off, the action log is still written
 + SystemConnector.logActionOutput (/ATRM/LOG_ACTION_OUTPUT, REST log_action_output)
 + redactArgv, redactSecrets, getSessionEnvironment, logSessionEnvironment
 ! install/uninstall: the summary is logged before the action ends, so the full log has it

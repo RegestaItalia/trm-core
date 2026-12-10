@@ -2,7 +2,7 @@ import { Logger } from "trm-commons";
 import { ACTION_OUTPUT_CHUNK_SIZE, ActionLogWriter, assignTransportRole, currentActionLog, markActionRolledBack, recordTransportEvent, recordTransportImports, runWithActionLog, setActionLogWriter, startActionLog } from "./ActionLog";
 import { transportRole } from "./transportRole";
 import { logRegistry } from "./logRegistry";
-import { setSessionId } from "../commons/session";
+import { setActionOutputEnabled, setSessionId } from "../commons/session";
 import { clearActionOutput } from "./ActionOutput";
 import { RegistryType } from "../registry/RegistryType";
 
@@ -29,6 +29,7 @@ describe("action log", () => {
 
     afterEach(() => {
         setActionLogWriter(undefined);
+        setActionOutputEnabled(true);
         jest.restoreAllMocks();
     });
 
@@ -210,6 +211,31 @@ describe("action log", () => {
 
         expect(w.logActionEnd).toHaveBeenCalledTimes(1);
         expect(w.logActionOutput).not.toHaveBeenCalled();
+    });
+
+    test("with the full log turned off by the host, an action writes the action log only", async () => {
+        setActionOutputEnabled(false);
+        await runWithActionLog({ actionName: "install" }, async () => {
+            Logger.info("installing");
+        });
+
+        expect(w.logActionStart).toHaveBeenCalledTimes(1);
+        expect(w.logActionEnd).toHaveBeenCalledTimes(1);
+        expect(w.logActionOutput).not.toHaveBeenCalled();
+        expect(warning).not.toHaveBeenCalled();
+    });
+
+    test("lines logged while the full log is off are not saved once it is back on", async () => {
+        setActionOutputEnabled(false);
+        Logger.info("while off");
+        setActionOutputEnabled(true);
+        await runWithActionLog({ actionName: "install" }, async () => {
+            Logger.info("while on");
+        });
+
+        const texts = w.logActionOutput.mock.calls.flatMap(call => call[1].map(row => row.text));
+        expect(texts.some(text => text.includes("while on"))).toBe(true);
+        expect(texts.some(text => text.includes("while off"))).toBe(false);
     });
 
     test("events outside an action are not recorded", async () => {

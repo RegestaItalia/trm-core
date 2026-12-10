@@ -1,5 +1,6 @@
 import { Logger, LogLine, LogLineType } from "trm-commons";
 import type { ActionLogOutputLine } from "../client/struct/ActionLog";
+import { isActionOutputEnabled } from "../commons/session";
 
 /** Lines kept for the full output of an action: the oldest are dropped beyond this. */
 export const ACTION_OUTPUT_MAX_LINES = 50000;
@@ -13,7 +14,7 @@ var _dropped = 0;
 var _paused = 0;
 
 function capture(line: BufferedLine): void {
-    if (_paused > 0) {
+    if (_paused > 0 || !isActionOutputEnabled()) {
         return;
     }
     _buffer.push(line);

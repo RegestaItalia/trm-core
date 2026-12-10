@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "async_hooks";
 import { randomUUID } from "crypto";
 import { inspect, Logger } from "trm-commons";
 import type { ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus, ActionLogTransportEvent, ActionLogTransportRole } from "../client/struct/ActionLog";
-import { getSessionId } from "../commons/session";
+import { getSessionId, isActionOutputEnabled } from "../commons/session";
 import { logSessionEnvironment } from "../commons/sessionEnvironment";
 import { appendActionOutput, takeActionOutput, withoutActionOutput } from "./ActionOutput";
 
@@ -116,6 +116,10 @@ export class ActionLogScope {
             return;
         }
         const rows = takeActionOutput();
+        if (!isActionOutputEnabled()) {
+            // turned off by the host: what was captured before is dropped too
+            return;
+        }
         try {
             await withoutActionOutput(async () => {
                 for (let offset = 0; offset < rows.length; offset += ACTION_OUTPUT_CHUNK_SIZE) {
