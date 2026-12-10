@@ -190,7 +190,7 @@ export const setCustomizingTransports: Step<PublishWorkflowContext> = {
         } else if (!context.rawInput.contextData.noInquirer) {
             const shouldEdit = (await Inquirer.prompt({
                 message: enrichedCustomizing.length > 0
-                    ? "Do you want to add more customizing transports?"
+                    ? "Do you want to add or remove customizing transports?"
                     : "Do you want to add customizing transports?",
                 name: "continue",
                 type: "confirm",
