@@ -54,7 +54,6 @@
     "luxon": "^3.7.2",
     "minimatch": "^11.0.4",
     "node-cache": "^5.1.2",
-    "node-html-parser": "^7.0.1",
     "object-keys-normalizer": "^1.0.1",
     "opener": "^1.5.2",
     "parse-multipart-data": "^1.5.0",
