@@ -12,6 +12,7 @@ import { DotAbapGit } from "../../abapgit";
 import { minimatch } from "minimatch";
 import { getOwningInstallation, logObjectsLocks } from "../commons/utils";
 import { checkPackageDependencies } from "./findDependencies";
+import { Package } from "trm-registry-types";
 
 function nextPrerelease(version: string, identifier?: string): string | null {
     const pre = prerelease(version);
@@ -24,6 +25,42 @@ function nextPrerelease(version: string, identifier?: string): string | null {
     } else {
         //the first prerelease of a version is <version>-0: semver would bump a release version (1.0.0 -> 1.0.1-0)
         return pre ? inc(version, "prerelease", currentId) : `${valid(version)}-0`;
+    }
+}
+
+/**
+ * Returns the release a remote publish carries values over from: the one installed on the system
+ * (same name and registry), as published on the registry, so manifest values and customizing
+ * transports come from the same release. The latest release is used when the package isn't
+ * installed or the installed version can't be read from the registry.
+ */
+async function getPreviousRelease(context: PublishWorkflowContext): Promise<Package | undefined> {
+    const latest = context.runtime.latest.data;
+    if (!latest) {
+        return undefined;
+    }
+    const { name, registry } = context.rawInput.packageData;
+    const installed = (context.rawInput.contextData.systemPackages || []).find(o =>
+        o.compareName(name) && o.compareRegistry(registry) && !!o.manifest
+    );
+    const installedVersion = installed?.manifest.get().version;
+    if (!installedVersion || installedVersion === latest.dist_tags.latest) {
+        return latest;
+    }
+    if (!latest.versions.includes(installedVersion)) {
+        Logger.warning(`Installed version "${installedVersion}" is not available on the registry: values are carried over from the latest release "${latest.dist_tags.latest}".`);
+        return latest;
+    }
+    try {
+        const previous = await registry.getPackage(name, installedVersion);
+        Logger.info(`Carrying over manifest values and customizing transports from the installed release "${installedVersion}"`);
+        return previous;
+    } catch (e) {
+        if (e instanceof RegistryPackageNotFoundError) {
+            Logger.warning(`Installed version "${installedVersion}" is not available on the registry: values are carried over from the latest release "${latest.dist_tags.latest}".`);
+            return latest;
+        }
+        throw e;
     }
 }
 
@@ -111,6 +148,9 @@ export const init: Step<PublishWorkflowContext> = {
         //1- fill context data
         context.runtime = {
             latest: {
+                data: undefined
+            },
+            previous: {
                 data: undefined
             },
             sapPackage: {
@@ -262,6 +302,7 @@ export const init: Step<PublishWorkflowContext> = {
                 }
             }
         }
+        context.runtime.previous.data = isLocal ? context.runtime.latest.data : await getPreviousRelease(context);
         if (context.runtime.latest.data) {
             if (!context.runtime.latest.data.dist_tags.latest) {
                 throw new Error(`Package has no latest distribution tag assigned! Unable to locate latest release.`);

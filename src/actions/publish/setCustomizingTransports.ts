@@ -13,12 +13,12 @@ const DONE_OPTION = "done";
 
 const normalizeTrkorr = (trkorr: string): string => trkorr.trim().toUpperCase();
 
-/** Keyword of `dropCustomizingTransports` that drops every transport carried over from the latest release. */
+/** Keyword of `dropCustomizingTransports` that drops every transport carried over from the previous release. */
 export const DROP_ALL_CUSTOMIZING = "ALL";
 
 /**
  * Resolve the carried-over transports to drop. Every identifier must name a customizing transport
- * of the latest release (or be the `all` keyword), and none may also be requested as an addition.
+ * of the previous release (or be the `all` keyword), and none may also be requested as an addition.
  */
 const resolveDroppedTransports = (
     dropInput: string[] | undefined,
@@ -35,7 +35,7 @@ const resolveDroppedTransports = (
     const unknown = dropList.filter(trkorr => !latestByTrkorr.has(trkorr));
     if (unknown.length > 0) {
         const carriedOver = [...latestByTrkorr.keys()];
-        throw new Error(`Cannot drop ${unknown.join(", ")}: not a customizing transport of the latest release (${carriedOver.length > 0 ? `carried over: ${carriedOver.join(", ")}` : "none carried over"})`);
+        throw new Error(`Cannot drop ${unknown.join(", ")}: not a customizing transport of the previous release (${carriedOver.length > 0 ? `carried over: ${carriedOver.join(", ")}` : "none carried over"})`);
     }
     const conflicting = dropList.filter(trkorr => requested.includes(trkorr));
     if (conflicting.length > 0) {
@@ -68,7 +68,7 @@ const validateCustomizingTransport = async (transport: Transport): Promise<void>
 };
 
 /**
- * Retain customizing transports from the latest release (except those the caller drops), validate
+ * Retain customizing transports from the previous release (except those the caller drops), validate
  * transports supplied by the user, and optionally let the user update the selection.
  */
 export const setCustomizingTransports: Step<PublishWorkflowContext> = {
@@ -83,7 +83,7 @@ export const setCustomizingTransports: Step<PublishWorkflowContext> = {
     },
     run: async (context): Promise<void> => {
         const publishData = context.rawInput.publishData;
-        const latestCustomizingTransports = (context.runtime.latest.data?.transports ?? []).filter(
+        const latestCustomizingTransports = (context.runtime.previous.data?.transports ?? []).filter(
             transport => transport.type === TrmTransportIdentifier.CUST
         );
         const latestByTrkorr = new Map(
@@ -102,7 +102,7 @@ export const setCustomizingTransports: Step<PublishWorkflowContext> = {
         );
         for (const trkorr of droppedTrkorrs) {
             const description = latestByTrkorr.get(trkorr).description;
-            Logger.info(`Dropping customizing transport ${trkorr}${description ? ` (${description})` : ""} carried over from the latest release`);
+            Logger.info(`Dropping customizing transport ${trkorr}${description ? ` (${description})` : ""} carried over from the previous release`);
         }
 
         const selectedTrkorrs = [
@@ -182,7 +182,7 @@ export const setCustomizingTransports: Step<PublishWorkflowContext> = {
                 const retainedTransport = latestByTrkorr.get(trkorr);
                 enrichedCustomizing.push({
                     trkorr,
-                    //descriptions of transports retained from the latest release can't change
+                    //descriptions of transports retained from the previous release can't change
                     description: retainedTransport?.description
                         ?? (row.description || await new Transport(trkorr).getDescription())
                 });
@@ -254,9 +254,9 @@ export const setCustomizingTransports: Step<PublishWorkflowContext> = {
                         }
                     } else if (typeof option === "object") {
                         const selectedTrkorr = option.trkorr;
-                        //a retained transport carries the customizing of the latest release: dropping it is not undone by re-adding a request
+                        //a retained transport carries the customizing of the previous release: dropping it is not undone by re-adding a request
                         const remove = !latestByTrkorr.has(selectedTrkorr) || (await Inquirer.prompt({
-                            message: `${selectedTrkorr} carries customizing of the latest release. Remove it from this release?`,
+                            message: `${selectedTrkorr} carries customizing of the previous release. Remove it from this release?`,
                             name: "remove",
                             type: "confirm",
                             default: false

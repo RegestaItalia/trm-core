@@ -112,8 +112,8 @@ export interface PublishActionInput {
 
 
         /**
-         * Manifest values supplied by the caller. Missing values may be copied from the latest
-         * release or collected interactively, depending on `publishData`.
+         * Manifest values supplied by the caller. Missing values may be copied from the previous
+         * release (see `keepLatestReleaseManifestValues`) or collected interactively, depending on `publishData`.
          */
         manifest?: TrmManifestBase;
     };
@@ -129,7 +129,8 @@ export interface PublishActionInput {
         noDependenciesDetection?: boolean,
 
         /**
-         * Merge unspecified manifest metadata from the latest release. Defaults to `true`.
+         * Merge unspecified manifest metadata from the previous release: the one installed on the
+         * system when it's published on the registry, otherwise the latest one. Defaults to `true`.
          */
         keepLatestReleaseManifestValues?: boolean,
 
@@ -155,16 +156,16 @@ export interface PublishActionInput {
         noCustomizingTransports?: boolean,
 
         /**
-         * Existing customizing request numbers to include. Retained transports from the latest
-         * release are merged into this list, except those listed in `dropCustomizingTransports`. Ignored when `noCustomizingTransports` is `true`.
+         * Existing customizing request numbers to include. Retained transports from the previous
+         * release (as for `keepLatestReleaseManifestValues`) are merged into this list, except those listed in `dropCustomizingTransports`. Ignored when `noCustomizingTransports` is `true`.
          */
         customizingTransports?: string[],
 
         /**
-         * Customizing transports carried over from the latest release to drop from this release,
-         * identified by their transport request number as published in the latest release.
+         * Customizing transports carried over from the previous release to drop from this release,
+         * identified by their transport request number as published in the previous release.
          * `all` drops every carried-over transport. An identifier that is not a customizing
-         * transport of the latest release, or that is also listed in `customizingTransports`,
+         * transport of the previous release, or that is also listed in `customizingTransports`,
          * fails the publish. When prompts are enabled, the remaining selection is still shown for
          * editing. Ignored when `noCustomizingTransports` is `true`.
          */
@@ -185,7 +186,15 @@ type EnrichedTransport = {
 type WorkflowRuntime = {
     /** Dependency analysis of the ABAP package, run once before the publish questions. */
     packageDependencies?: PackageDependencies,
+    /** Latest release on the registry: versions, dist-tags and visibility are checked against it. */
     latest: {
+        data: Package
+    },
+    /**
+     * Release the new one carries values over from (manifest values, customizing transports):
+     * the release installed on the system when it's published on the registry, otherwise the latest one.
+     */
+    previous: {
         data: Package
     },
     sapPackage: {

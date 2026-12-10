@@ -23,7 +23,7 @@ function context(registryType: RegistryType, sapNamespace?: any) {
                 registry: 'https://caller.example',
                 namespace: { ns: '/CALLER/', replicense: 'X', texts: [] }
             },
-            latest: { data: undefined },
+            previous: { data: undefined },
             sapPackage: { namespace: sapNamespace }
         },
         output: {}

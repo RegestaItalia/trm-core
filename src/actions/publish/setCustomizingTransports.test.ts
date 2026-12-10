@@ -39,7 +39,7 @@ function context(customizingTransports: string[]) {
             publishData: { noCustomizingTransports: false, customizingTransports }
         },
         runtime: {
-            latest: { data: { transports: [] } },
+            previous: { data: { transports: [] } },
             customizing: { retained: [], new: [] }
         }
     } as any;
@@ -140,7 +140,7 @@ describe('interactive customizing transport selection', () => {
     test('rejects adding a retained transport that is already selected', async () => {
         const ctx = context([]);
         ctx.rawInput.contextData.noInquirer = false;
-        ctx.runtime.latest.data.transports = [{ trkorr: 'TESTK900010', type: 'CUST', description: 'retained' }];
+        ctx.runtime.previous.data.transports = [{ trkorr: 'TESTK900010', type: 'CUST', description: 'retained' }];
         let validation: unknown;
         (Inquirer.prompt as jest.Mock).mockReset()
             .mockResolvedValueOnce({ continue: true })
@@ -161,7 +161,7 @@ describe('interactive customizing transport selection', () => {
     function retainedContext() {
         const ctx = context([]);
         ctx.rawInput.contextData.noInquirer = false;
-        ctx.runtime.latest.data.transports = [{ trkorr: 'TESTK900010', type: 'CUST', description: 'retained' }];
+        ctx.runtime.previous.data.transports = [{ trkorr: 'TESTK900010', type: 'CUST', description: 'retained' }];
         return ctx;
     }
     const retained = { trkorr: 'TESTK900010', description: 'retained' };
@@ -229,7 +229,7 @@ describe('dropping carried-over customizing transports', () => {
     function dropContext(drop: string[], customizingTransports: string[] = []) {
         const ctx = context(customizingTransports);
         ctx.rawInput.publishData.dropCustomizingTransports = drop;
-        ctx.runtime.latest.data.transports = latest;
+        ctx.runtime.previous.data.transports = latest;
         return ctx;
     }
 
@@ -269,18 +269,18 @@ describe('dropping carried-over customizing transports', () => {
     test('rejects an identifier that is not a carried-over customizing transport', async () => {
         const ctx = dropContext(['TESTK900020', 'TESTK900099']);
 
-        await expect(setCustomizingTransports.run(ctx)).rejects.toThrow(/Cannot drop TESTK900099: not a customizing transport of the latest release \(carried over: TESTK900020, TESTK900021\)/);
+        await expect(setCustomizingTransports.run(ctx)).rejects.toThrow(/Cannot drop TESTK900099: not a customizing transport of the previous release \(carried over: TESTK900020, TESTK900021\)/);
         expect(ctx.runtime.customizing.retained).toHaveLength(0);
     });
 
-    test('rejects a non-customizing transport of the latest release', async () => {
+    test('rejects a non-customizing transport of the previous release', async () => {
         await expect(setCustomizingTransports.run(dropContext(['TESTK900022']))).rejects.toThrow(/Cannot drop TESTK900022/);
     });
 
-    test('rejects dropping when there is no latest release', async () => {
+    test('rejects dropping when there is no previous release', async () => {
         const ctx = context([]);
         ctx.rawInput.publishData.dropCustomizingTransports = ['TESTK900020'];
-        ctx.runtime.latest.data = undefined;
+        ctx.runtime.previous.data = undefined;
 
         await expect(setCustomizingTransports.run(ctx)).rejects.toThrow(/none carried over/);
     });

@@ -99,8 +99,8 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
     run: async (context: PublishWorkflowContext): Promise<void> => {
         //1- check if previous release manifest values should be copied
         if (context.rawInput.publishData.keepLatestReleaseManifestValues) {
-            if (context.runtime.latest.data?.manifest) {
-                const latestManifest = context.runtime.latest.data.manifest;
+            if (context.runtime.previous.data?.manifest) {
+                const latestManifest = context.runtime.previous.data.manifest;
                 //setting manifest values like latest version where there's no overwrite
                 context.runtime.manifest.description ||= latestManifest.description;
                 context.runtime.manifest.git ||= latestManifest.git;
@@ -167,7 +167,7 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
                         }
                     });
                     if (missingDependencies.length > 0) {
-                        Logger.warning(`Latest version of the package had ${missingDependencies.length} ${missingDependencies.length === 1 ? 'dependency that is now missing' : 'dependencies that are now missing'}.`, { important: true });
+                        Logger.warning(`Previous release of the package had ${missingDependencies.length} ${missingDependencies.length === 1 ? 'dependency that is now missing' : 'dependencies that are now missing'}.`, { important: true });
                         if (!context.rawInput.contextData.noInquirer) {
                             const inq = await Inquirer.prompt({
                                 type: 'select',

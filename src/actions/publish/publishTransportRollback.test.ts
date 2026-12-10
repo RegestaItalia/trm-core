@@ -290,7 +290,7 @@ describe('publish transport rollback chain', () => {
         ctx.rawInput.contextData.noInquirer = true;
         ctx.rawInput.publishData.customizingTransports = [];
         ctx.rawInput.publishData.dropCustomizingTransports = ['TSTK900020'];
-        ctx.runtime.latest = { data: { transports: [
+        ctx.runtime.previous = { data: { transports: [
             { trkorr: 'TSTK900020', type: 'CUST', description: 'Dropped customizing' },
             { trkorr: 'TSTK900021', type: 'CUST', description: 'Kept customizing' }
         ] } };

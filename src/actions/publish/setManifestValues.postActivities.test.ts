@@ -20,14 +20,14 @@ function context(postActivities: any[] | undefined, latestPostActivities: any[])
         },
         runtime: {
             manifest: { name: 'test', version: '1.0.0', dependencies: [], postActivities, sapEntries: {} },
-            latest: { data: { manifest: { name: 'test', version: '0.9.0', postActivities: latestPostActivities } } },
+            previous: { data: { manifest: { name: 'test', version: '0.9.0', postActivities: latestPostActivities } } },
             sapPackage: {}
         },
         output: {}
     } as any;
 }
 
-describe('publish setManifestValues post activities of the latest release', () => {
+describe('publish setManifestValues post activities of the previous release', () => {
     beforeEach(() => {
         jest.restoreAllMocks();
         ['log', 'loading', 'error', 'warning', 'info'].forEach(m => jest.spyOn(Logger, m as any).mockImplementation(() => undefined as never));
@@ -35,7 +35,7 @@ describe('publish setManifestValues post activities of the latest release', () =
         jest.spyOn(SystemConnector, 'getObject').mockResolvedValue(undefined);
     });
 
-    test('input post activities replace the latest release ones', async () => {
+    test('input post activities replace the previous release ones', async () => {
         const ctx = context(
             [{ name: 'ZCL_PA', parameters: [{ name: 'P1', value: 'new' }] }],
             [{ name: 'ZCL_PA', parameters: [{ name: 'P1', value: 'old' }] }, { name: 'ZCL_OTHER' }]
@@ -54,7 +54,7 @@ describe('publish setManifestValues post activities of the latest release', () =
         expect(ctx.runtime.manifest.postActivities).toEqual(activities);
     });
 
-    test('without input post activities the latest release ones are used', async () => {
+    test('without input post activities the previous release ones are used', async () => {
         const latest = [
             { name: 'ZCL_PA', parameters: [{ name: 'URL', value: '/sap/bc/bsp/reg' }] },
             { name: 'ZCL_PA', parameters: [{ name: 'URL', value: '/sap/bc/ui5_ui5/reg' }] }

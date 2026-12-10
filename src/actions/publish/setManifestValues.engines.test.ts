@@ -24,7 +24,7 @@ function context(options: { noInquirer?: boolean, engines?: any, latestEngines?:
         },
         runtime: {
             manifest: { name: 'test', version: '1.0.0', dependencies: [], postActivities: [], sapEntries: {}, engines: options.engines },
-            latest: { data: options.latestEngines ? { manifest: { name: 'test', version: '0.9.0', engines: options.latestEngines } } : undefined },
+            previous: { data: options.latestEngines ? { manifest: { name: 'test', version: '0.9.0', engines: options.latestEngines } } : undefined },
             sapPackage: {}
         },
         output: {}
@@ -180,7 +180,7 @@ describe('publish setManifestValues engines prompt', () => {
         expect(ctx.runtime.manifest.engines).toBeUndefined();
     });
 
-    test('existing engines (from the latest release) are the default instead of the system', async () => {
+    test('existing engines (from the previous release) are the default instead of the system', async () => {
         const latestEngines = { products: { 'ABAP PLATFORM': { version: '>=2022' } } };
         const questions = mockPrompt({ editEngines: true, engines: JSON.stringify(latestEngines) });
         const ctx = context({ latestEngines });
@@ -211,7 +211,7 @@ describe('publish setManifestValues engines prompt', () => {
         await expect(setManifestValues.run(ctx)).rejects.toThrow('unknown property "releas"');
     });
 
-    test('non-interactive: engines copied from the latest release are validated strictly', async () => {
+    test('non-interactive: engines copied from the previous release are validated strictly', async () => {
         const ctx = context({ noInquirer: true, latestEngines: { components: { SAP_BASIS: true }, future: {} } });
         await expect(setManifestValues.run(ctx)).rejects.toThrow('engines.future: unknown engine check.');
     });
