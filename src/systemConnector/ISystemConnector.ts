@@ -5,7 +5,7 @@ import { ISystemConnectorBase } from "./ISystemConnectorBase";
 import { RESTConnection } from "./RESTConnection";
 import { RFCConnection } from "./RFCConnection";
 import { SystemConnectorSupportedBulk } from "./SystemConnectorSupportedBulk";
-import { ActionLockKey, ActionLogEvent, ActionLogStart, ActionLogStatus } from "./ActionLock";
+import { ActionLockKey, ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./ActionLock";
 
 export interface TrmPackageUpdateData {
     package_name: string,
@@ -94,5 +94,6 @@ export interface ISystemConnector extends ISystemConnectorBase {
     releaseActionLocks: (keys: ActionLockKey[], ownerToken: string) => Promise<void>,
     logActionStart: (action: ActionLogStart) => Promise<void>,
     logActionEnd: (actionId: string, status: ActionLogStatus, version?: string) => Promise<void>,
-    logTransportEvents: (actionId: string, events: ActionLogEvent[]) => Promise<void>
+    logTransportEvents: (actionId: string, events: ActionLogEvent[]) => Promise<void>,
+    logActionOutput: (actionId: string, lines: ActionLogOutputLine[]) => Promise<void>
 }

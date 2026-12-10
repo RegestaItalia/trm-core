@@ -464,4 +464,15 @@ describe('RFCClient action log', () => {
             ['/ATRM/LOG_ACTION_END', { action_id: 'A'.repeat(32), status: 'S', version: undefined }]
         ]);
     });
+
+    it('sends the full output of an action to /ATRM/LOG_ACTION_OUTPUT', async () => {
+        const client = new RFCClient({}, 'EN');
+        const call = jest.spyOn(client as any, '_call').mockResolvedValue({});
+
+        await client.logActionOutput('A'.repeat(32), [{ lineType: 'WARN', loggedAt: '20261210105605.1230000', debug: true, cont: false, text: 'careful' }]);
+
+        expect(call.mock.calls).toEqual([
+            ['/ATRM/LOG_ACTION_OUTPUT', { action_id: 'A'.repeat(32), lines: [{ line_type: 'WARN', logged_at: '20261210105605.1230000', debug: 'X', cont: '', text: 'careful' }] }]
+        ]);
+    });
 });

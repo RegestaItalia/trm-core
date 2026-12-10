@@ -20,4 +20,6 @@ export * from "./adjustTrmServerRestDevclass";
 export * from "./summarizeForLog";
 export * from "./resolveCoreVersion";
 export * from "./session";
+export * from "./redactArgv";
+export * from "./sessionEnvironment";
 export * from "./progressBar";

@@ -279,14 +279,18 @@ async function runUninstall(inputData: UninstallActionInput, retainRollback: boo
     };
     if (!retainRollback) {
         return withLockRelease(release, async () => {
-            try {
-                const result = await runWithActionLog(actionLogInfo, () => executeWorkflow<UninstallWorkflowContext>(WORKFLOW_NAME, uninstallWorkflow, context, workflowCallbacks));
-                logUninstallSummary(context, true);
-                return { output: result.output };
-            } catch (error) {
-                logUninstallSummary(context, false, error);
-                throw error;
-            }
+            // the summary is logged in the action, so its full output (SLG1) has it
+            const result = await runWithActionLog(actionLogInfo, async () => {
+                try {
+                    const workflowResult = await executeWorkflow<UninstallWorkflowContext>(WORKFLOW_NAME, uninstallWorkflow, context, workflowCallbacks);
+                    logUninstallSummary(context, true);
+                    return workflowResult;
+                } catch (error) {
+                    logUninstallSummary(context, false, error);
+                    throw error;
+                }
+            });
+            return { output: result.output };
         });
     }
     let retained: Awaited<ReturnType<typeof executeRetainedWorkflow<UninstallWorkflowContext>>>;
@@ -297,7 +301,7 @@ async function runUninstall(inputData: UninstallActionInput, retainRollback: boo
         ));
         await actionLog.end(false);
     } catch (error) {
-        await actionLog.end(true);
+        await actionLog.end(true, error);
         await releaseLogged(release);
         throw error;
     }

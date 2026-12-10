@@ -20,6 +20,7 @@ describe("uninstall action-lock release", () => {
     jest.spyOn(SystemConnector, "logActionStart").mockResolvedValue(undefined);
     jest.spyOn(SystemConnector, "logActionEnd").mockResolvedValue(undefined);
     jest.spyOn(SystemConnector, "logTransportEvents").mockResolvedValue(undefined);
+    jest.spyOn(SystemConnector, "logActionOutput").mockResolvedValue(undefined);
     let warning: jest.SpyInstance;
     const inputData = { packageData: { name: "pkg", registry: { endpoint: "registry" } } } as any;
 

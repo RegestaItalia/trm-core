@@ -134,6 +134,24 @@ describe('RESTClient action log', () => {
             ['/log_action_end', { action_id: 'A'.repeat(32), status: 'B', version: '1.2.3' }]
         ]);
     });
+
+    it('posts the full output of an action with the /ATRM/LOG_OUT field names', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const post = jest.fn().mockResolvedValue({});
+        (client as any)._axiosInstance = { post };
+
+        await client.logActionOutput('A'.repeat(32), [
+            { lineType: 'ERR ', loggedAt: '20261210105605.1230000', debug: false, cont: false, text: 'failed' },
+            { lineType: 'ERR ', loggedAt: '20261210105605.1230000', debug: true, cont: true, text: 'details' }
+        ]);
+
+        expect(post.mock.calls).toEqual([
+            ['/log_action_output', { action_id: 'A'.repeat(32), lines: [
+                { line_type: 'ERR ', logged_at: '20261210105605.1230000', debug: '', cont: '', text: 'failed' },
+                { line_type: 'ERR ', logged_at: '20261210105605.1230000', debug: 'X', cont: 'X', text: 'details' }
+            ] }]
+        ]);
+    });
 });
 
 describe('RESTClient system info', () => {

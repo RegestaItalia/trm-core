@@ -409,7 +409,7 @@ describe('publish transport rollback in the action log', () => {
 
     function writer(fail: boolean) {
         const write = fail ? jest.fn().mockRejectedValue(new Error('log down')) : jest.fn().mockResolvedValue(undefined);
-        return { logActionStart: write, logActionEnd: fail ? jest.fn().mockRejectedValue(new Error('log down')) : jest.fn().mockResolvedValue(undefined), logTransportEvents: jest.fn().mockResolvedValue(undefined) };
+        return { logActionStart: write, logActionEnd: fail ? jest.fn().mockRejectedValue(new Error('log down')) : jest.fn().mockResolvedValue(undefined), logTransportEvents: jest.fn().mockResolvedValue(undefined), logActionOutput: jest.fn().mockResolvedValue(undefined) };
     }
 
     test('a failure after transports were generated ends the action rolled back', async () => {

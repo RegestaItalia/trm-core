@@ -435,7 +435,7 @@ export const init: Step<PublishWorkflowContext> = {
         //check that after gitignore there are still objects
         if (context.runtime.sapPackage.objects.filter(o => !(o.pgmid === 'R3TR' && o.object === 'DEVC')).length === 0) {
             //no more objects, print what was excluded from gitignore
-            context.runtime.abapGit.excludedObjects.forEach(o => Logger.info(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
+            context.runtime.abapGit.excludedObjects.forEach(o => Logger.warning(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
             throw new Error(`ABAP package "${context.rawInput.packageData.devclass}" doesn't contain any object!`);
         }
 
@@ -458,7 +458,7 @@ export const init: Step<PublishWorkflowContext> = {
         Logger.info(`Ready to publish ${context.rawInput.packageData.name} v${context.rawInput.packageData.version}`);
         Logger.info(`Package visibility: ${chalk.bold(isPrivate ? 'private' : 'public')}`);
         //this is the right time to show the excluded objects
-        context.runtime.abapGit.excludedObjects.forEach(o => Logger.info(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
+        context.runtime.abapGit.excludedObjects.forEach(o => Logger.warning(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
 
         context.runtime.manifest.name = context.rawInput.packageData.name;
         context.runtime.manifest.version = context.rawInput.packageData.version;

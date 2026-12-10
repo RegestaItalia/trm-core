@@ -9,7 +9,7 @@ import { SystemConnectorBase } from "./SystemConnectorBase";
 import { RESTConnection } from "./RESTConnection";
 import { ClientError, RESTClient, RESTClientError, SapMessage, TransportEntries } from "../client";
 import { SystemConnectorSupportedBulk } from "./SystemConnectorSupportedBulk";
-import { ActionLockKey, ActionLogEvent, ActionLogStart, ActionLogStatus } from "./ActionLock";
+import { ActionLockKey, ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./ActionLock";
 import { summarizeForLog } from "../commons/summarizeForLog";
 import type { SystemInfo } from "./SystemInfo";
 import type { TrmBackendApis } from "../actions/commons/utils/trmBackend";
@@ -64,6 +64,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
 
     public logTransportEvents(actionId: string, events: ActionLogEvent[]): Promise<void> {
         return this._client.logTransportEvents(actionId, events);
+    }
+
+    public logActionOutput(actionId: string, lines: ActionLogOutputLine[]): Promise<void> {
+        return this._client.logActionOutput(actionId, lines);
     }
     private _dest: components.SYSYSID;
     private _lang: string;

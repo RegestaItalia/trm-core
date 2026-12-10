@@ -528,7 +528,9 @@ async function runInstall(inputData: InstallActionInput, retainRollback: boolean
         packageRegistry: logRegistry(lockPackage.registry),
         version: inputData.packageData.version,
         resolvedVersion: () => context.runtime?.package?.data?.manifest?.version,
-        enabled: !inputData.contextData?.simulate && !lacksTrmBackendApis({ missingBackendApis }, 'trmServer81')
+        enabled: !inputData.contextData?.simulate && !lacksTrmBackendApis({ missingBackendApis }, 'trmServer81'),
+        // the full output (SLG1): a trm-server/trm-rest upgrade can run on a backend without it
+        outputEnabled: !lacksTrmBackendApis({ missingBackendApis }, 'trmRest72')
     };
     const release = async (): Promise<void> => {
         let firstError: unknown;
@@ -552,12 +554,20 @@ async function runInstall(inputData: InstallActionInput, retainRollback: boolean
         const startedAt = Date.now();
         return withLockRelease(release, async () => {
             try {
-                const result = await runWithActionLog(actionLogInfo, () => executeWorkflow<InstallWorkflowContext>(WORKFLOW_NAME, workflow, context, workflowCallbacks));
-                logInstallSummary(context, true);
+                // the summary is logged in the action, so its full output (SLG1) has it
+                const result = await runWithActionLog(actionLogInfo, async () => {
+                    try {
+                        const workflowResult = await executeWorkflow<InstallWorkflowContext>(WORKFLOW_NAME, workflow, context, workflowCallbacks);
+                        logInstallSummary(context, true);
+                        return workflowResult;
+                    } catch (error) {
+                        logInstallSummary(context, false, error);
+                        throw error;
+                    }
+                });
                 await sendInstallTelemetry(context, startedAt);
                 return { output: result.output };
             } catch (error) {
-                logInstallSummary(context, false, error);
                 await sendInstallTelemetry(context, startedAt, error);
                 throw error;
             }
@@ -571,7 +581,7 @@ async function runInstall(inputData: InstallActionInput, retainRollback: boolean
         ));
         await actionLog.end(false);
     } catch (error) {
-        await actionLog.end(true);
+        await actionLog.end(true, error);
         await releaseLogged(release);
         throw error;
     }
