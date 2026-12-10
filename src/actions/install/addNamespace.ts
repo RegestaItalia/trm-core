@@ -78,7 +78,7 @@ async function importObjectsNamespace(context: InstallWorkflowContext, namespace
             message: `Package objects use namespace ${namespace}, do you want to import it (repair license)?`,
             name: 'skipNamespace',
             type: 'confirm',
-            default: true
+            default: false
         })).skipNamespace;
     }
     if (context.rawInput.installData.installDevclass.skipNamespace) {
@@ -135,7 +135,7 @@ export const addNamespace: Step<InstallWorkflowContext> = {
                         message: `Package uses namespace ${context.runtime.namespace}, do you want to import it (repair license)?`,
                         name: 'skipNamespace',
                         type: 'confirm',
-                        default: true
+                        default: false
                     })).skipNamespace;
                 }
                 if (context.rawInput.installData.installDevclass.skipNamespace) {
