@@ -134,4 +134,64 @@ describe('checkSapEntries', () => {
         });
         await expect(run({ ZTAB: [{ ID: 'A' }] })).rejects.toThrow('Unable to check required SAP entry {"ID":"A"} in table "ZTAB": NOT_AUTHORIZED');
     });
+    describe('RAP framework types', () => {
+        const AUTH = { PGMID: 'R3TR', OBJECT: 'DRTY', OBJ_NAME: 'ABP_BEHV_AUTH' };
+        const OP_CTRL = { PGMID: 'R3TR', OBJECT: 'DRTY', OBJ_NAME: 'ABP_BEHV_OP_CTRL' };
+        const OTHER = { PGMID: 'R3TR', OBJECT: 'DRTY', OBJ_NAME: 'ZSIMPLE_TYPE' };
+        const BEHV = { pgmid: 'R3TR', object: 'INTF', obj_name: 'IF_ABAP_BEHV' };
+        // TADIR exists; the required entries don't
+        const system = (interfaceExists: boolean) => async (table: string, entry: any) =>
+            table === 'TADIR' && (entry.object === 'TABL' || (entry.object === 'INTF' && interfaceExists));
+
+        test('missing types are ignored when IF_ABAP_BEHV exists', async () => {
+            connector.checkSapEntryExists.mockImplementation(system(true));
+            const output = await run({ TADIR: [AUTH, OP_CTRL, OTHER] });
+            expect(output.sapEntriesStatus.TADIR).toEqual([
+                { status: true, entry: AUTH },
+                { status: true, entry: OP_CTRL },
+                { status: false, entry: OTHER }
+            ]);
+            // the interface is read once
+            expect(connector.checkSapEntryExists.mock.calls.filter(([, entry]) => entry.object === 'INTF')).toEqual([['TADIR', BEHV]]);
+            expect(Logger.table).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([
+                ['TADIR', 'R3TR', 'DRTY', 'ABP_BEHV_AUTH', 'OK (IF_ABAP_BEHV)'],
+                ['TADIR', 'R3TR', 'DRTY', 'ZSIMPLE_TYPE', 'NOT FOUND']
+            ]), true);
+        });
+
+        test('missing types stay missing without IF_ABAP_BEHV', async () => {
+            connector.checkSapEntryExists.mockImplementation(system(false));
+            const output = await run({ TADIR: [AUTH, OP_CTRL] });
+            expect(output.sapEntriesStatus.TADIR.map(o => o.status)).toEqual([false, false]);
+        });
+
+        test('the interface is not read when the types exist or none is required', async () => {
+            connector.checkSapEntryExists.mockImplementation(async (table: string, entry: any) => table === 'TADIR' && entry.object !== 'INTF');
+            await run({ TADIR: [AUTH, OTHER] });
+            connector.checkSapEntryExists.mockImplementation(system(true));
+            await run({ TADIR: [OTHER] });
+            expect(connector.checkSapEntryExists.mock.calls.some(([, entry]) => entry.object === 'INTF')).toBe(false);
+        });
+
+        test('only the exact TADIR key matches', async () => {
+            connector.checkSapEntryExists.mockImplementation(async (table: string, entry: any) =>
+                (table === 'TADIR' || table === 'ZTAB') && ['TABL', 'INTF'].includes(entry.object));
+            const output = await run({
+                TADIR: [{ ...AUTH, DEVCLASS: 'X' }, { ...AUTH, OBJECT: 'DTEL' }],
+                ZTAB: [AUTH]
+            });
+            expect(output.sapEntriesStatus.TADIR.map(o => o.status)).toEqual([false, false]);
+            expect(output.sapEntriesStatus.ZTAB.map(o => o.status)).toEqual([false]);
+        });
+
+        test('an interface read error aborts with its context', async () => {
+            connector.checkSapEntryExists.mockImplementation(async (table: string, entry: any) => {
+                if (entry.object === 'INTF') {
+                    throw new Error('NOT_AUTHORIZED');
+                }
+                return table === 'TADIR' && entry.object === 'TABL';
+            });
+            await expect(run({ TADIR: [AUTH] })).rejects.toThrow('Unable to check whether interface IF_ABAP_BEHV exists: NOT_AUTHORIZED');
+        });
+    });
 });

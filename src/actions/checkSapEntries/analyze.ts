@@ -4,6 +4,7 @@ import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
 import { getSapEntryConditions } from "../../manifest";
 import { normalize, progressBar } from "../../commons";
+import { hasRapBehaviorInterface, isRapFrameworkEntry, RAP_BEHAVIOR_INTERFACE } from "./rapFrameworkEntries";
 
 /** Entries read with one query. */
 export const SAP_ENTRIES_BATCH_SIZE = 25;
@@ -146,6 +147,9 @@ export const analyze: Step<CheckSapEntriesWorkflowContext> = {
         let checked = 0;
         // printed once the bar is done: a message would break its line
         const missingTableErrors: string[] = [];
+        // read once, only when a RAP framework type is missing
+        var rapBehaviorInterface: Promise<boolean> | undefined;
+        const ignoredRapEntries: string[] = [];
         const bar = progressBar('Checking SAP entries {bar} {percentage}% ({value}/{total}) {table}');
         const progress = (table: string) => bar.update(checked, { table: table.trim() });
         bar.start(entriesCount, 0, { table: '' });
@@ -189,8 +193,20 @@ export const analyze: Step<CheckSapEntriesWorkflowContext> = {
                         checked += count;
                         progress(table);
                     });
-                    requiredEntries.forEach((tableEntry, index) => {
-                        const exists = statuses[index];
+                    for (const [index, tableEntry] of requiredEntries.entries()) {
+                        var exists = statuses[index];
+                        var entryStatus = exists ? `OK` : `NOT FOUND`;
+                        // a RAP framework type of a newer release: the system's RAP behavior interface replaces it
+                        if (!exists && isRapFrameworkEntry(table, tableEntry)) {
+                            if (rapBehaviorInterface === undefined) {
+                                rapBehaviorInterface = hasRapBehaviorInterface();
+                            }
+                            if (await rapBehaviorInterface) {
+                                exists = true;
+                                entryStatus = `OK (${RAP_BEHAVIOR_INTERFACE})`;
+                                ignoredRapEntries.push(`${tableEntry.OBJ_NAME ?? tableEntry.obj_name ?? ''}`.trim());
+                            }
+                        }
                         if(exists){
                             context.runtime.entriesStatus.good.push({
                                 table,
@@ -202,9 +218,8 @@ export const analyze: Step<CheckSapEntriesWorkflowContext> = {
                                 tableEntry
                             });
                         }
-                        const entryStatus = exists ? `OK` : `NOT FOUND`;
                         printTableData.push([table, ...printTableHead.slice(1, -1).map(field => tableEntry[field] ?? ''), entryStatus]);
-                    });
+                    }
                     logTable.push({
                         header: printTableHead,
                         data: printTableData
@@ -213,6 +228,9 @@ export const analyze: Step<CheckSapEntriesWorkflowContext> = {
             }
         } finally {
             bar.stop();
+        }
+        if (ignoredRapEntries.length > 0) {
+            Logger.log(`Required RAP types ${ignoredRapEntries.join(', ')} not found, ignored: ${RAP_BEHAVIOR_INTERFACE} provides them on this release`, true);
         }
         missingTableErrors.forEach(message => Logger.error(message, { debug: !context.rawInput.printOptions.information, important: true }));
 
