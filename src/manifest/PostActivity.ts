@@ -4,6 +4,16 @@ import * as xml from "xml-js";
 import { Logger } from "trm-commons";
 import { SEOCLASSTX, SYMSG } from "../client";
 
+/** Placeholder replaced at install with the landscape transport number. */
+export const LANDSCAPE_TRANSPORT_PLACEHOLDER = '&LANDSCAPE_TRANSPORT&';
+
+/** An importing parameter of the post activity method EXECUTE. */
+export type PostActivityParameter = {
+    name: string,
+    /** declared OPTIONAL or with a DEFAULT value */
+    optional: boolean
+};
+
 export class PostActivity {
 
     private _xml: string;
@@ -111,6 +121,35 @@ export class PostActivity {
             }
         }
         return xml.js2xml(oAbapXml, { compact: true });
+    }
+
+    /**
+     * Importing parameters of the post activity method EXECUTE. A parameter is mandatory when it's
+     * neither OPTIONAL nor has a DEFAULT value. Empty for a class that doesn't exist.
+     */
+    public static async getParameters(className: string): Promise<PostActivityParameter[]> {
+        const clsname = (className || '').trim().toUpperCase().replace(/'/g, '');
+        if (!clsname) {
+            return [];
+        }
+        const parameters: { sconame: string, paroptionl?: string, parvalue?: string }[] = await SystemConnector.readTable('SEOSUBCODF',
+            [{ fieldName: 'SCONAME' }, { fieldName: 'PAROPTIONL' }, { fieldName: 'PARVALUE' }],
+            `CLSNAME EQ '${clsname}' AND CMPNAME EQ 'EXECUTE' AND PARDECLTYP EQ '0' AND VERSION EQ '1'`
+        );
+        return (parameters || []).map(o => ({
+            name: (o.sconame || '').trim().toUpperCase(),
+            optional: !!(o.paroptionl || '').trim() || !!(o.parvalue || '').trim()
+        }));
+    }
+
+    /**
+     * Mandatory parameters of the post activity without a value.
+     */
+    public static getMissingMandatoryParameters(data: TrmManifestPostActivity, parameters: PostActivityParameter[]): string[] {
+        const filled = new Set((Array.isArray(data.parameters) ? data.parameters : [])
+            .filter(p => p?.name && `${p.value ?? ''}`.trim())
+            .map(p => p.name.trim().toUpperCase()));
+        return parameters.filter(p => !p.optional && !filled.has(p.name)).map(p => p.name);
     }
 
     public static async exists(className: string): Promise<boolean> {

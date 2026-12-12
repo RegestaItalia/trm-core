@@ -32,6 +32,7 @@ describe('publish setManifestValues post activities of the previous release', ()
         jest.restoreAllMocks();
         ['log', 'loading', 'error', 'warning', 'info'].forEach(m => jest.spyOn(Logger, m as any).mockImplementation(() => undefined as never));
         jest.spyOn(PostActivity, 'exists').mockResolvedValue(true);
+        jest.spyOn(PostActivity, 'getParameters').mockResolvedValue([]);
         jest.spyOn(SystemConnector, 'getObject').mockResolvedValue(undefined);
     });
 
@@ -71,6 +72,7 @@ describe('publish setManifestValues post activities existence', () => {
     beforeEach(() => {
         jest.restoreAllMocks();
         ['log', 'loading', 'error', 'warning', 'info'].forEach(m => jest.spyOn(Logger, m as any).mockImplementation(() => undefined as never));
+        jest.spyOn(PostActivity, 'getParameters').mockResolvedValue([]);
     });
 
     test('removes post activities whose class does not exist', async () => {
@@ -122,6 +124,7 @@ describe('publish setManifestValues post activities shipping', () => {
         ['log', 'loading', 'error', 'info'].forEach(m => jest.spyOn(Logger, m as any).mockImplementation(() => undefined as never));
         warning = jest.spyOn(Logger, 'warning').mockImplementation(() => undefined as never);
         jest.spyOn(PostActivity, 'exists').mockResolvedValue(true);
+        jest.spyOn(PostActivity, 'getParameters').mockResolvedValue([]);
         jest.spyOn(SystemConnector, 'getObject').mockImplementation(async (_pgmid, _object, objName) =>
             ({ pgmid: 'R3TR', object: 'CLAS', objName, devclass: devclasses[objName] }) as any);
         jest.spyOn(SystemConnector, 'getRootDevclass').mockImplementation(async (devclass) => roots[devclass]);
@@ -154,5 +157,35 @@ describe('publish setManifestValues post activities shipping', () => {
         const ctx = shippingContext([{ name: 'ZCL_DEP' }], [{ name: 'dep', version: '^1.0.0', registry: 'https://private.example' }]);
         await setManifestValues.run(ctx);
         expect(warnedClasses()).toEqual(['ZCL_DEP']);
+    });
+});
+
+describe('publish setManifestValues post activities mandatory parameters', () => {
+    beforeEach(() => {
+        jest.restoreAllMocks();
+        ['log', 'loading', 'error', 'warning', 'info'].forEach(m => jest.spyOn(Logger, m as any).mockImplementation(() => undefined as never));
+        jest.spyOn(PostActivity, 'exists').mockResolvedValue(true);
+        jest.spyOn(SystemConnector, 'getObject').mockResolvedValue(undefined);
+        jest.spyOn(PostActivity, 'getParameters').mockResolvedValue([
+            { name: 'IV_REQUIRED', optional: false },
+            { name: 'IV_OPTIONAL', optional: true }
+        ]);
+    });
+
+    test('fails without inquirer when a mandatory parameter is not filled', async () => {
+        const ctx = context([{ name: 'ZCL_PA', parameters: [{ name: 'iv_required', value: '' }, { name: 'IV_OPTIONAL', value: 'X' }] }], []);
+        await expect(setManifestValues.run(ctx)).rejects.toThrow('Post activities have mandatory parameters not filled: Post activity ZCL_PA: mandatory parameter IV_REQUIRED not filled');
+        expect(Logger.error).toHaveBeenCalledWith('Post activity ZCL_PA: mandatory parameter IV_REQUIRED not filled', { important: true });
+    });
+
+    test('mandatory parameters filled (also with the landscape transport) pass, optional ones may be left out', async () => {
+        const activities = [
+            { name: 'ZCL_PA', parameters: [{ name: 'IV_REQUIRED', value: 'A' }] },
+            { name: 'ZCL_PA', parameters: [{ name: 'IV_REQUIRED', value: '&LANDSCAPE_TRANSPORT&' }] }
+        ];
+        const ctx = context(activities, []);
+        await setManifestValues.run(ctx);
+        expect(ctx.runtime.manifest.postActivities).toEqual(activities);
+        expect(PostActivity.getParameters).toHaveBeenCalledTimes(1);
     });
 });
