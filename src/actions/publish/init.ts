@@ -133,7 +133,7 @@ function getHighestPrerelease(versions: string[], baseVersion: string, identifie
  * 
  * 8- read namespace
  * 
- * 9- read abapGit source code (if abapgit installed)
+ * 9- read abapGit object paths (if abapgit installed)
  * 
  * 10- remove gitignore objects (if abapgit installed)
  * 
@@ -159,7 +159,6 @@ export const init: Step<PublishWorkflowContext> = {
             },
             abapGit: {
                 dotAbapGit: undefined,
-                sourceCode: undefined,
                 object: [],
                 excludedObjects: []
             },
@@ -432,20 +431,19 @@ export const init: Step<PublishWorkflowContext> = {
             }
         }
 
-        //9- read abapGit source code (if abapgit installed)
-        //this step is right at the beginning to ensure locks
-        //unfortunately, we have to read the whole source code to figure out the objects path, and evetually ignore gitignored objects
+        //9- read abapGit object paths (if abapgit installed)
+        //abapGit is only used to honour the .abapgit.xml ignore list: the serialized source is never packed into the artifact
+        //unfortunately, the source has to be serialized to figure out the objects path, and eventually ignore gitignored objects
         //so it's mandatory to do this before checking for locks :(
         try {
             const sourceCode = await SystemConnector.getAbapgitSource(context.rawInput.packageData.devclass);
-            context.runtime.abapGit.sourceCode = sourceCode.zip;
-            context.runtime.abapGit.object = sourceCode.objects;
+            context.runtime.abapGit.object = sourceCode.objects || [];
         } catch {
             Logger.log(`Couldn't read source code!`, true);
         }
 
         //10- remove gitignore objects (if abapgit installed)
-        if (context.runtime.abapGit.sourceCode && context.runtime.abapGit.object.length > 0) {
+        if (context.runtime.abapGit.object.length > 0) {
             try {
                 context.runtime.abapGit.dotAbapGit = await DotAbapGit.fromDevclass(context.rawInput.packageData.devclass);
             } catch {

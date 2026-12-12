@@ -206,7 +206,6 @@ type WorkflowRuntime = {
     },
     abapGit: {
         dotAbapGit: DotAbapGit,
-        sourceCode: Buffer,
         object: ZTY_SER_OBJ[],
         excludedObjects: TADIR[]
     },

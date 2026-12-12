@@ -36,6 +36,14 @@ const engines = {
     ]
 } as any;
 
+describe('Manifest legacy source folder', () => {
+    test('normalize drops the legacy abapGit srcFolder', () => {
+        const normalized = Manifest.normalize({ ...manifest(), distFolder: '/dist/', srcFolder: 'src' } as any);
+        expect(normalized.distFolder).toBe('dist');
+        expect((normalized as any).srcFolder).toBeUndefined();
+    });
+});
+
 describe('Manifest engines', () => {
     test('normalize uppercases names, strips note leading zeros and defaults operators', () => {
         const normalized = Manifest.normalize(manifest({ engines }));

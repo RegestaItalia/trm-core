@@ -19,8 +19,7 @@ export const publishToRegistry: Step<PublishWorkflowContext> = {
         Logger.loading(`Creating TRM package...`);
         context.output.trmArtifact = await TrmArtifact.create({
             transports: context.runtime.aggregatedTransports,
-            manifest: new Manifest(context.runtime.manifest),
-            sourceCode: context.runtime.abapGit.sourceCode
+            manifest: new Manifest(context.runtime.manifest)
         });
         
         //2- publish to registry

@@ -8,7 +8,6 @@ import { normalize } from "../commons";
 import { createHash } from "crypto";
 
 const DIST_FOLDER = 'dist';
-const SRC_FOLDER = 'src';
 export const TRANSPORT_INDEX_FILE = 'transport_index.json';
 
 export type TransportIndexEntry = {
@@ -147,14 +146,11 @@ export class TrmArtifact {
     public static async create(data: {
         transports: Transport[],
         manifest: Manifest,
-        sourceCode?: Buffer,
         distFolder?: string
-        srcFolder?: string
     }): Promise<TrmArtifact> {
         Logger.log(`Generating artifact with transports ${JSON.stringify(data.transports.map(o => o.trkorr))}`, true);
         const artifact = new AdmZip.default();
         data.distFolder = data.distFolder || DIST_FOLDER;
-        data.srcFolder = data.srcFolder || SRC_FOLDER;
         Logger.log(`Adding ZIP comment`, true);
         artifact.addZipComment(`TRM Package`);
         var binaries: {
@@ -216,23 +212,6 @@ export class TrmArtifact {
         })), null, 2), 'utf8'));
 
         data.manifest.setDistFolder(data.distFolder);
-
-        if (data.sourceCode) {
-            Logger.log(`Adding source code`, true);
-            try {
-                if (data.srcFolder === data.distFolder) {
-                    throw new Error(`Source code folder and build folder are identical.`);
-                }
-                const sourceCode = new AdmZip.default(data.sourceCode);
-                sourceCode.forEach((entry) => {
-                    artifact.addFile(`${data.srcFolder}/${entry.rawEntryName}`, entry.getData(), `ABAPGIT`);
-                });
-                data.manifest.setSrcFolder(data.srcFolder);
-            } catch (e) {
-                Logger.error(e.toString(), true);
-                Logger.error(`Couldn't add source code to TRM artifact!`, { important: true });
-            }
-        }
 
         const oSapEntries = data.manifest.get().sapEntries;
         const manifestBuffer = Buffer.from(data.manifest.getJSON(["sapEntries"]), 'utf8');
