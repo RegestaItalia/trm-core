@@ -126,6 +126,8 @@ export class PostActivity {
     /**
      * Importing parameters of the post activity method EXECUTE. A parameter is mandatory when it's
      * neither OPTIONAL nor has a DEFAULT value. Empty for a class that doesn't exist.
+     * SEOSUBCODF also has the exceptions of the method, with the same values as a mandatory importing
+     * parameter: only SEOSUBCO-SCOTYPE (1 = exception) tells them apart.
      */
     public static async getParameters(className: string): Promise<PostActivityParameter[]> {
         const clsname = (className || '').trim().toUpperCase().replace(/'/g, '');
@@ -136,10 +138,18 @@ export class PostActivity {
             [{ fieldName: 'SCONAME' }, { fieldName: 'PAROPTIONL' }, { fieldName: 'PARVALUE' }],
             `CLSNAME EQ '${clsname}' AND CMPNAME EQ 'EXECUTE' AND PARDECLTYP EQ '0' AND VERSION EQ '1'`
         );
-        return (parameters || []).map(o => ({
+        if (!parameters || parameters.length === 0) {
+            return [];
+        }
+        const exceptions: { sconame: string }[] = await SystemConnector.readTable('SEOSUBCO',
+            [{ fieldName: 'SCONAME' }],
+            `CLSNAME EQ '${clsname}' AND CMPNAME EQ 'EXECUTE' AND SCOTYPE EQ '1'`
+        );
+        const exceptionNames = new Set((exceptions || []).map(o => (o.sconame || '').trim().toUpperCase()));
+        return parameters.map(o => ({
             name: (o.sconame || '').trim().toUpperCase(),
             optional: !!(o.paroptionl || '').trim() || !!(o.parvalue || '').trim()
-        }));
+        })).filter(o => !exceptionNames.has(o.name));
     }
 
     /**

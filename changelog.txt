@@ -74,6 +74,7 @@ Legend
 * install: the SAP entries check no longer blocks a package published on a newer release (e.g. SAP_BASIS 816) that uses RAP, on an older one (e.g. 758). The publish records the RAP types TADIR R3TR DRTY ABP_BEHV_AUTH and ABP_BEHV_OP_CTRL, which older releases don't have: the code types those values with interface IF_ABAP_BEHV there. A missing one now counts as found when IF_ABAP_BEHV exists (status "OK (IF_ABAP_BEHV)"); without it, or for any other DRTY object, the entry is still missing
 + publish: post activities must fill every mandatory parameter of their EXECUTE method (not OPTIONAL, no DEFAULT); &LANDSCAPE_TRANSPORT& counts as a value. Interactively the post activities are asked again, listing what's missing; without inquirer the publish fails
 + install: a post activity with a mandatory parameter not filled is skipped with an error and listed with the failed post activities; the next ones still run
+* publish: the value help of the post activity parameters no longer proposes the exceptions of the EXECUTE method, and finds the parameters of classes with an underscore in their name
 ! install: without a landscape transport (e.g. final system, $ package), a post activity parameter with value &LANDSCAPE_TRANSPORT& is left out instead of passed empty: the post activity is skipped with a warning when that parameter is mandatory, executed otherwise
 + PostActivity.getParameters, PostActivity.getMissingMandatoryParameters, LANDSCAPE_TRANSPORT_PLACEHOLDER
 

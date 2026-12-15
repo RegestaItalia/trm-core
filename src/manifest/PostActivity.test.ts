@@ -47,11 +47,11 @@ describe('post activity parameters', () => {
     beforeEach(() => jest.clearAllMocks());
 
     test('parameters OPTIONAL or with a DEFAULT are optional', async () => {
-        (SystemConnector.readTable as jest.Mock).mockResolvedValue([
+        (SystemConnector.readTable as jest.Mock).mockResolvedValueOnce([
             { sconame: 'IV_REQUIRED', paroptionl: '', parvalue: '' },
             { sconame: 'IV_OPTIONAL', paroptionl: 'X', parvalue: '' },
             { sconame: 'IV_DEFAULTED', paroptionl: '', parvalue: "'A'" }
-        ]);
+        ]).mockResolvedValueOnce([]);
         await expect(PostActivity.getParameters(' zcl_pa ')).resolves.toEqual([
             { name: 'IV_REQUIRED', optional: false },
             { name: 'IV_OPTIONAL', optional: true },
@@ -60,6 +60,18 @@ describe('post activity parameters', () => {
         expect(SystemConnector.readTable).toHaveBeenCalledWith('SEOSUBCODF',
             [{ fieldName: 'SCONAME' }, { fieldName: 'PAROPTIONL' }, { fieldName: 'PARVALUE' }],
             "CLSNAME EQ 'ZCL_PA' AND CMPNAME EQ 'EXECUTE' AND PARDECLTYP EQ '0' AND VERSION EQ '1'");
+    });
+
+    test('exceptions of the method are not parameters', async () => {
+        (SystemConnector.readTable as jest.Mock).mockImplementation(async (table: string) => table === 'SEOSUBCO'
+            ? [{ sconame: '/ATRM/CX_EXCEPTION' }]
+            : [
+                { sconame: 'URL', paroptionl: '', parvalue: '' },
+                { sconame: '/ATRM/CX_EXCEPTION', paroptionl: '', parvalue: '' }
+            ]);
+        await expect(PostActivity.getParameters('/ATRM/CL_PA')).resolves.toEqual([{ name: 'URL', optional: false }]);
+        expect(SystemConnector.readTable).toHaveBeenCalledWith('SEOSUBCO', [{ fieldName: 'SCONAME' }],
+            "CLSNAME EQ '/ATRM/CL_PA' AND CMPNAME EQ 'EXECUTE' AND SCOTYPE EQ '1'");
     });
 
     test('missing mandatory parameters: absent or blank', () => {

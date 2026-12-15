@@ -117,9 +117,10 @@ export abstract class SystemConnectorBase implements ISystemConnectorBase {
     const rows: { name: string, description?: string, parameters?: { name: string, value?: string }[] }[] = classes.slice(0, ctx.limit).map(o => ({ name: o.clsname }));
     if (rows.length > 0) {
       const classOptions = `( ${rows.map(o => `CLSNAME EQ '${o.name}'`).join(' OR ')} )`;
-      const [texts, mandatoryParameters]: [
+      const [texts, mandatoryParameters, exceptions]: [
         { clsname: string, descript: string }[],
-        { clsname: string, sconame: string, parvalue?: string }[]
+        { clsname: string, sconame: string, parvalue?: string }[],
+        { clsname: string, sconame: string }[]
       ] = await Promise.all([
         this.readTable('SEOCLASSTX',
           [{ fieldName: 'CLSNAME' }, { fieldName: 'DESCRIPT' }],
@@ -128,12 +129,18 @@ export abstract class SystemConnectorBase implements ISystemConnectorBase {
         this.readTable('SEOSUBCODF',
           [{ fieldName: 'CLSNAME' }, { fieldName: 'SCONAME' }, { fieldName: 'PARVALUE' }],
           `CMPNAME EQ '${POST_ACTIVITY_METHOD}' AND PARDECLTYP EQ '0' AND PAROPTIONL EQ '' AND VERSION EQ '1' AND ${classOptions}`
+        ),
+        //SEOSUBCODF has exceptions too, only SEOSUBCO tells them apart from parameters
+        this.readTable('SEOSUBCO',
+          [{ fieldName: 'CLSNAME' }, { fieldName: 'SCONAME' }],
+          `CMPNAME EQ '${POST_ACTIVITY_METHOD}' AND SCOTYPE EQ '1' AND ${classOptions}`
         )
       ]);
       rows.forEach(o => {
         o.description = texts.find(t => t.clsname === o.name)?.descript;
         const parameters = mandatoryParameters
-          .filter(parameter => parameter.clsname === o.name)
+          .filter(parameter => parameter.clsname === o.name
+            && !exceptions.some(e => e.clsname === o.name && e.sconame === parameter.sconame))
           .map(parameter => ({
             name: parameter.sconame,
             ...(parameter.parvalue ? { value: parameter.parvalue } : {})
@@ -148,7 +155,7 @@ export abstract class SystemConnectorBase implements ISystemConnectorBase {
 
   public async getPostActivityParameters(className: string, ctx: ValueHelpContext): Promise<ValueHelpPage> {
     //post activity parameters are the importing parameters of method EXECUTE
-    const clsname = this.escapeSearch(className);
+    const clsname = (className || '').trim().toUpperCase().replace(/'/g, '');
     if (!clsname) {
       return { rows: [], hasMore: false };
     }
@@ -157,6 +164,14 @@ export abstract class SystemConnectorBase implements ISystemConnectorBase {
     if (search) {
       options += ` AND SCONAME LIKE '%${search}%'`;
     }
+    //SEOSUBCODF has exceptions too, only SEOSUBCO tells them apart: excluded in the selection to keep paging right
+    const exceptions: { sconame: string }[] = await this.readTable('SEOSUBCO',
+      [{ fieldName: 'SCONAME' }],
+      `CLSNAME EQ '${clsname}' AND CMPNAME EQ '${POST_ACTIVITY_METHOD}' AND SCOTYPE EQ '1'`
+    );
+    exceptions.forEach(o => {
+      options += ` AND SCONAME NE '${o.sconame}'`;
+    });
     const parameters: { sconame: string }[] = await this.readTable('SEOSUBCODF',
       [{ fieldName: 'SCONAME' }],
       options,
