@@ -120,6 +120,7 @@ export const uninstallNestedPackages: Step<UninstallWorkflowContext> = {
                 const result = await uninstallWithRollback({
                     contextData: {
                         noInquirer: context.rawInput.contextData.noInquirer,
+                        transLogFolder: context.rawInput.contextData.transLogFolder,
                         systemPackages: [...context.rawInput.contextData.systemPackages]
                     },
                     packageData: {

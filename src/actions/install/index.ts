@@ -73,6 +73,13 @@ export type InstallActionInputContextData = {
     logTemporaryFolder?: string;
 
     /**
+     * Local folder for the tp logs of a failed import. When an import fails (ignored failures included, see
+     * `ignoreImportErrors`), every step log of the import is saved in a new subfolder named by a UUID, and the
+     * error tells where. Without it the error still tells the error lines of the logs, but they aren't saved.
+     */
+    transLogFolder?: string;
+
+    /**
      * Version of trm-core in use, checked against the `trm-core` engine of the package.
      * Supply it when the client resolves trm-core itself; defaults to the version read from trm-core package.json.
      */
@@ -340,7 +347,9 @@ type WorkflowRuntime = {
     /** Objects of a local installation kept in their packages on upgrade: see PackageCleanupContext. */
     cleanupKeptLocal?: TADIR[],
     /** Changes left to do by hand, listed in the summary (see addManualStep). */
-    manualSteps?: string[]
+    manualSteps?: string[],
+    /** Post activities that failed: they don't fail the install, the summary lists them (see executePostActivities). */
+    failedPostActivities?: string[]
 }
 
 
@@ -407,6 +416,8 @@ export interface InstallWorkflowContext extends IActionContext {
     lockScope?: ActionLockScope,
     /** From `installData.import.ignoreImportErrors`: imports from return code 8 are logged instead of failing. */
     ignoreImportErrors?: boolean,
+    /** From `contextData.transLogFolder`: where the logs of a failed import are saved. */
+    transLogFolder?: string,
     /**
      * Backend API generations the installed trm-server/trm-rest lacks, set only when upgrading them
      * (see TRM_BACKEND_APIS): the steps continue without those APIs. Empty for any other install.
@@ -505,7 +516,8 @@ async function runInstall(inputData: InstallActionInput, retainRollback: boolean
         : new ActionLockScope(WORKFLOW_NAME, locksEnabled);
     const context: InstallWorkflowContext = {
         rawInput: inputData, lockScope, inheritedNamespaceLocks, missingBackendApis,
-        ignoreImportErrors: !!inputData.installData?.import?.ignoreImportErrors
+        ignoreImportErrors: !!inputData.installData?.import?.ignoreImportErrors,
+        transLogFolder: inputData.contextData?.transLogFolder
     };
     await lockScope.acquire([packageLockResource(lockPackage.registry, lockPackage.name)]);
     const workflow = inputData.contextData?.simulate ? simulateInstallWorkflow : installWorkflow;
@@ -516,7 +528,9 @@ async function runInstall(inputData: InstallActionInput, retainRollback: boolean
         packageRegistry: logRegistry(lockPackage.registry),
         version: inputData.packageData.version,
         resolvedVersion: () => context.runtime?.package?.data?.manifest?.version,
-        enabled: !inputData.contextData?.simulate && !lacksTrmBackendApis({ missingBackendApis }, 'trmServer81')
+        enabled: !inputData.contextData?.simulate && !lacksTrmBackendApis({ missingBackendApis }, 'trmServer81'),
+        // the full output (SLG1): a trm-server/trm-rest upgrade can run on a backend without it
+        outputEnabled: !lacksTrmBackendApis({ missingBackendApis }, 'trmRest72')
     };
     const release = async (): Promise<void> => {
         let firstError: unknown;
@@ -540,12 +554,20 @@ async function runInstall(inputData: InstallActionInput, retainRollback: boolean
         const startedAt = Date.now();
         return withLockRelease(release, async () => {
             try {
-                const result = await runWithActionLog(actionLogInfo, () => executeWorkflow<InstallWorkflowContext>(WORKFLOW_NAME, workflow, context, workflowCallbacks));
-                logInstallSummary(context, true);
+                // the summary is logged in the action, so its full output (SLG1) has it
+                const result = await runWithActionLog(actionLogInfo, async () => {
+                    try {
+                        const workflowResult = await executeWorkflow<InstallWorkflowContext>(WORKFLOW_NAME, workflow, context, workflowCallbacks);
+                        logInstallSummary(context, true);
+                        return workflowResult;
+                    } catch (error) {
+                        logInstallSummary(context, false, error);
+                        throw error;
+                    }
+                });
                 await sendInstallTelemetry(context, startedAt);
                 return { output: result.output };
             } catch (error) {
-                logInstallSummary(context, false, error);
                 await sendInstallTelemetry(context, startedAt, error);
                 throw error;
             }
@@ -559,7 +581,7 @@ async function runInstall(inputData: InstallActionInput, retainRollback: boolean
         ));
         await actionLog.end(false);
     } catch (error) {
-        await actionLog.end(true);
+        await actionLog.end(true, error);
         await releaseLogged(release);
         throw error;
     }
@@ -605,6 +627,7 @@ function logInstallSummary(context: InstallWorkflowContext, succeeded: boolean, 
         imported: succeeded ? [transports.devc?.instance, transports.tadir?.instance, transports.lang?.instance, ...(transports.cust || []).map(cust => cust.instance)] : [],
         deletions: succeeded ? [context.runtime.deletions?.tadir, context.runtime.deletions?.cust] : [],
         manualSteps: succeeded ? context.runtime.manualSteps : undefined,
+        failedPostActivities: succeeded ? context.runtime.failedPostActivities : undefined,
         landscape: succeeded ? {
             transport: context.output?.transport,
             targetSystem: context.rawInput.installData?.landscapeTransport?.targetSystem,

@@ -9,7 +9,7 @@ import * as components from "../client/components";
 import * as struct from "../client/struct";
 import { SystemConnectorBase } from "./SystemConnectorBase";
 import { SystemConnectorSupportedBulk } from "./SystemConnectorSupportedBulk";
-import { ActionLockKey, ActionLogEvent, ActionLogStart, ActionLogStatus } from "./ActionLock";
+import { ActionLockKey, ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./ActionLock";
 import type { SystemInfo } from "./SystemInfo";
 
 export class RFCSystemConnector extends SystemConnectorBase implements ISystemConnector {
@@ -31,6 +31,10 @@ export class RFCSystemConnector extends SystemConnectorBase implements ISystemCo
 
     public logTransportEvents(actionId: string, events: ActionLogEvent[]): Promise<void> {
         return this._client.logTransportEvents(actionId, events);
+    }
+
+    public logActionOutput(actionId: string, lines: ActionLogOutputLine[]): Promise<void> {
+        return this._client.logActionOutput(actionId, lines);
     }
     private _dest: components.SYSYSID;
     private _lang: string;
@@ -168,8 +172,17 @@ export class RFCSystemConnector extends SystemConnectorBase implements ISystemCo
         return this._client.checkConnection();
     }
 
+    public invalidateMetadata(): void {
+        this._client.invalidateMetadata();
+    }
+
     public async ping(): Promise<string> {
         return this._client.trmServerPing();
+    }
+
+    /** HTTP base URL (protocol://host:port[/service]) of the system, optionally with an ICF service path appended. RFC only: there is no REST equivalent. */
+    public async getHttpBaseUrl(service?: string): Promise<string> {
+        return this._client.getHttpBaseUrl(service);
     }
 
     public async getFileSystem(): Promise<struct.FILESYS> {
@@ -308,6 +321,10 @@ export class RFCSystemConnector extends SystemConnectorBase implements ISystemCo
         return this._client.refreshTransportTmsTxt(trkorr);
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        return this._client.resetTableBuffer(tabname);
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         return this._client.getDotAbapgit(devclass);
     }
@@ -366,6 +383,10 @@ export class RFCSystemConnector extends SystemConnectorBase implements ISystemCo
 
     public async getTransportTargets(): Promise<components.TARSYSTEM[]> {
         return this._client.getTransportTargets();
+    }
+
+    public async getClient(): Promise<struct.T000> {
+        return this._client.getClient();
     }
 
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {

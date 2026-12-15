@@ -2,6 +2,8 @@ export type FileNames = {
     header: string,
     data: string,
     releaseLog: string,
+    importLogP: string,
+    importLogL: string,
     importLogH: string,
     importLogA: string,
     importLogI: string,

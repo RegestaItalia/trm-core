@@ -3,7 +3,7 @@ import { PublishWorkflowContext } from ".";
 import { Logger, Inquirer } from "trm-commons";
 import { validate as validateEmail } from "email-validator";
 import { PUBLIC_RESERVED_KEYWORD, RegistryType } from "../../registry";
-import { Manifest, PostActivity, TrmManifestAuthor, TrmManifestDependency, validateEngines, validateSapEntries } from "../../manifest";
+import { Manifest, PostActivity, PostActivityParameter, TrmManifestAuthor, TrmManifestPostActivity, TrmManifestDependency, validateEngines, validateSapEntries } from "../../manifest";
 import { ENGINES_TEMPLATE, getSystemEngines, withTrmEngines } from "./getSystemEngines";
 import { ENGINES_UI_COLUMNS, EnginesUiSection, enginesToUiRows, uiRowsToEngines, validateEnginesUiSection } from "./enginesUi";
 import { LOCAL_RESERVED_KEYWORD } from "../../registry/FileSystem";
@@ -73,6 +73,28 @@ async function getNotShippedPostActivities(context: PublishWorkflowContext): Pro
 }
 
 /**
+ * Returns the post activities with mandatory parameters (not OPTIONAL and without a DEFAULT) left
+ * without a value. &LANDSCAPE_TRANSPORT& counts as a value.
+ */
+async function getPostActivitiesMissingParameters(postActivities: TrmManifestPostActivity[]): Promise<{ name: string, missing: string[] }[]> {
+    const invalid: { name: string, missing: string[] }[] = [];
+    const parametersCache = new Map<string, PostActivityParameter[]>();
+    for (const data of (Array.isArray(postActivities) ? postActivities : [])) {
+        if (!data?.name) {
+            continue;
+        }
+        if (!parametersCache.has(data.name)) {
+            parametersCache.set(data.name, await PostActivity.getParameters(data.name));
+        }
+        const missing = PostActivity.getMissingMandatoryParameters(data, parametersCache.get(data.name));
+        if (missing.length > 0) {
+            invalid.push({ name: data.name, missing });
+        }
+    }
+    return invalid;
+}
+
+/**
  * Workflow step that merges, collects, normalizes, and serializes release manifest values.
  * 
  * 1- check if previous release manifest values should be copied
@@ -99,8 +121,8 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
     run: async (context: PublishWorkflowContext): Promise<void> => {
         //1- check if previous release manifest values should be copied
         if (context.rawInput.publishData.keepLatestReleaseManifestValues) {
-            if (context.runtime.latest.data?.manifest) {
-                const latestManifest = context.runtime.latest.data.manifest;
+            if (context.runtime.previous.data?.manifest) {
+                const latestManifest = context.runtime.previous.data.manifest;
                 //setting manifest values like latest version where there's no overwrite
                 context.runtime.manifest.description ||= latestManifest.description;
                 context.runtime.manifest.git ||= latestManifest.git;
@@ -167,7 +189,7 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
                         }
                     });
                     if (missingDependencies.length > 0) {
-                        Logger.warning(`Latest version of the package had ${missingDependencies.length} ${missingDependencies.length === 1 ? 'dependency that is now missing' : 'dependencies that are now missing'}.`, { important: true });
+                        Logger.warning(`Previous release of the package had ${missingDependencies.length} ${missingDependencies.length === 1 ? 'dependency that is now missing' : 'dependencies that are now missing'}.`, { important: true });
                         if (!context.rawInput.contextData.noInquirer) {
                             const inq = await Inquirer.prompt({
                                 type: 'select',
@@ -320,119 +342,134 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
             context.runtime.manifest.registry = PUBLIC_RESERVED_KEYWORD;
         }
 
-        //5- set post install activities
-        if (!context.rawInput.contextData.noInquirer && Inquirer.isUi()) {
-            const inqDefault1 = context.runtime.manifest.postActivities || [];
-            const inq = await Inquirer.prompt({
-                message: 'Post activities',
-                type: 'input',
-                name: 'postActivities',
-                ui: {
-                    kind: 'table',
-                    addLabel: 'Add post activity',
-                    value: inqDefault1,
-                    columns: [{
-                        name: 'name',
-                        label: 'Class',
-                        required: true,
-                        case: 'upper',
-                        valueHelp: {
-                            key: 'name',
-                            columns: [{ name: 'name', label: 'Class' }, { name: 'description', label: 'Description' }],
-                            handler: (ctx) => SystemConnector.getPostActivities(ctx)
-                        }
-                    }, {
-                        name: 'parameters',
-                        label: 'Parameters',
-                        type: 'table',
+        //5- set post install activities (asked again until every mandatory parameter is filled)
+        var invalidPostActivities: { name: string, missing: string[] }[] = [];
+        while (true) {
+            if (!context.rawInput.contextData.noInquirer && Inquirer.isUi()) {
+                const inqDefault1 = context.runtime.manifest.postActivities || [];
+                const inq = await Inquirer.prompt({
+                    message: 'Post activities',
+                    type: 'input',
+                    name: 'postActivities',
+                    ui: {
+                        kind: 'table',
+                        addLabel: 'Add post activity',
+                        value: inqDefault1,
                         columns: [{
                             name: 'name',
-                            label: 'Name',
+                            label: 'Class',
                             required: true,
                             case: 'upper',
                             valueHelp: {
                                 key: 'name',
-                                columns: [{ name: 'name', label: 'Parameter' }, { name: 'description', label: 'Description' }],
-                                handler: (ctx) => SystemConnector.getPostActivityParameters(ctx.parentRows?.[0]?.name, ctx)
+                                columns: [{ name: 'name', label: 'Class' }, { name: 'description', label: 'Description' }],
+                                handler: (ctx) => SystemConnector.getPostActivities(ctx)
                             }
                         }, {
-                            name: 'value',
-                            label: 'Value'
+                            name: 'parameters',
+                            label: 'Parameters',
+                            type: 'table',
+                            columns: [{
+                                name: 'name',
+                                label: 'Name',
+                                required: true,
+                                case: 'upper',
+                                valueHelp: {
+                                    key: 'name',
+                                    columns: [{ name: 'name', label: 'Parameter' }, { name: 'description', label: 'Description' }],
+                                    handler: (ctx) => SystemConnector.getPostActivityParameters(ctx.parentRows?.[0]?.name, ctx)
+                                }
+                            }, {
+                                name: 'value',
+                                label: 'Value'
+                            }]
                         }]
-                    }]
-                }
-            });
-            if (!_.isEqual(inq.postActivities, inqDefault1)) {
-                Logger.log(`Post activities were manually changed: before -> ${JSON.stringify(context.runtime.manifest.postActivities)}, after -> ${JSON.stringify(inq.postActivities)}`, true);
-                context.runtime.manifest.postActivities = inq.postActivities;
-            }
-        } else if (!context.rawInput.contextData.noInquirer) {
-            const inqDefault1 = context.runtime.manifest.postActivities || [];
-            const inq = await Inquirer.prompt([{
-                message: inqDefault1.length > 0 ? `Do you want to edit ${inqDefault1.length} post activities?` : `Do you want to add post activities?`,
-                type: 'confirm',
-                name: 'editPostActivities',
-                default: false
-            }, {
-                message: 'Editor post activities',
-                type: 'editor',
-                name: 'postActivities',
-                postfix: '.json',
-                when: (hash) => {
-                    return hash.editPostActivities
-                },
-                default: JSON.stringify(inqDefault1.length === 0 ? [{
-                    name: '<<class name>>',
-                    parameters: [{
-                        name: '<<parameter1>>',
-                        value: '<<value1>>'
-                    }, {
-                        name: '<<parameter2>>',
-                        value: '<<value2>>'
-                    }]
-                }] : inqDefault1, null, 2),
-                validate: (input) => {
-                    try {
-                        const parsedInput = JSON.parse(input);
-                        if (Array.isArray(parsedInput)) {
-                            return true;
-                        } else {
-                            return 'Invalid array';
-                        }
-                    } catch (e) {
-                        return 'Invalid JSON';
                     }
+                });
+                if (!_.isEqual(inq.postActivities, inqDefault1)) {
+                    Logger.log(`Post activities were manually changed: before -> ${JSON.stringify(context.runtime.manifest.postActivities)}, after -> ${JSON.stringify(inq.postActivities)}`, true);
+                    context.runtime.manifest.postActivities = inq.postActivities;
                 }
-            }]);
-            if (inq.postActivities) {
-                Logger.log(`Post activities were manually changed: before -> ${JSON.stringify(context.runtime.manifest.postActivities)}, after -> ${JSON.stringify(JSON.parse(inq.postActivities))}`, true);
-                context.runtime.manifest.postActivities = JSON.parse(inq.postActivities);
-            }
-        }
-        if (Array.isArray(context.runtime.manifest.postActivities) && context.runtime.manifest.postActivities.length > 0) {
-            var removedPostActivities = [];
-            Logger.loading(`Checking post activities...`);
-            for (var data of context.runtime.manifest.postActivities) {
-                if (data.name) {
-                    data.name = data.name.trim().toUpperCase();
-                    if (!removedPostActivities.find(c => c === data.name)) {
-                        if (!(await PostActivity.exists(data.name))) {
-                            removedPostActivities.push(data.name);
+            } else if (!context.rawInput.contextData.noInquirer) {
+                const inqDefault1 = context.runtime.manifest.postActivities || [];
+                const inq = await Inquirer.prompt([{
+                    message: inqDefault1.length > 0 ? `Do you want to edit ${inqDefault1.length} post activities?` : `Do you want to add post activities?`,
+                    type: 'confirm',
+                    name: 'editPostActivities',
+                    default: false,
+                    when: () => invalidPostActivities.length === 0
+                }, {
+                    message: 'Editor post activities',
+                    type: 'editor',
+                    name: 'postActivities',
+                    postfix: '.json',
+                    when: (hash) => {
+                        return invalidPostActivities.length > 0 || hash.editPostActivities
+                    },
+                    default: JSON.stringify(inqDefault1.length === 0 ? [{
+                        name: '<<class name>>',
+                        parameters: [{
+                            name: '<<parameter1>>',
+                            value: '<<value1>>'
+                        }, {
+                            name: '<<parameter2>>',
+                            value: '<<value2>>'
+                        }]
+                    }] : inqDefault1, null, 2),
+                    validate: (input) => {
+                        try {
+                            const parsedInput = JSON.parse(input);
+                            if (Array.isArray(parsedInput)) {
+                                return true;
+                            } else {
+                                return 'Invalid array';
+                            }
+                        } catch (e) {
+                            return 'Invalid JSON';
                         }
                     }
-                }
-                if (Array.isArray(data.parameters)) {
-                    data.parameters.forEach(p => {
-                        if (p.name) {
-                            p.name = p.name.trim().toUpperCase();
-                        }
-                    });
+                }]);
+                if (inq.postActivities) {
+                    Logger.log(`Post activities were manually changed: before -> ${JSON.stringify(context.runtime.manifest.postActivities)}, after -> ${JSON.stringify(JSON.parse(inq.postActivities))}`, true);
+                    context.runtime.manifest.postActivities = JSON.parse(inq.postActivities);
                 }
             }
-            removedPostActivities.forEach(name => {
-                Logger.error(`Class "${name}" does not exist and will be removed from post activities list.`, { important: true });
-                context.runtime.manifest.postActivities = context.runtime.manifest.postActivities.filter(o => o.name !== name);
-            });
+            if (Array.isArray(context.runtime.manifest.postActivities) && context.runtime.manifest.postActivities.length > 0) {
+                var removedPostActivities = [];
+                Logger.loading(`Checking post activities...`);
+                for (var data of context.runtime.manifest.postActivities) {
+                    if (data.name) {
+                        data.name = data.name.trim().toUpperCase();
+                        if (!removedPostActivities.find(c => c === data.name)) {
+                            if (!(await PostActivity.exists(data.name))) {
+                                removedPostActivities.push(data.name);
+                            }
+                        }
+                    }
+                    if (Array.isArray(data.parameters)) {
+                        data.parameters.forEach(p => {
+                            if (p.name) {
+                                p.name = p.name.trim().toUpperCase();
+                            }
+                        });
+                    }
+                }
+                removedPostActivities.forEach(name => {
+                    Logger.error(`Class "${name}" does not exist and will be removed from post activities list.`, { important: true });
+                    context.runtime.manifest.postActivities = context.runtime.manifest.postActivities.filter(o => o.name !== name);
+                });
+            }
+
+            //check mandatory parameters
+            invalidPostActivities = await getPostActivitiesMissingParameters(context.runtime.manifest.postActivities);
+            if (invalidPostActivities.length === 0) {
+                break;
+            }
+            const invalidMessages = invalidPostActivities.map(o => `Post activity ${o.name}: mandatory ${o.missing.length === 1 ? 'parameter' : 'parameters'} ${o.missing.join(', ')} not filled`);
+            invalidMessages.forEach(message => Logger.error(message, { important: true }));
+            if (context.rawInput.contextData.noInquirer) {
+                throw new Error(`Post activities have mandatory parameters not filled: ${invalidMessages.join('; ')}`);
+            }
         }
 
         //6- edit dependencies/sap entries/engines

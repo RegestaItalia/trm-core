@@ -8,6 +8,5 @@ export interface TrmManifest extends TrmManifestBase {
     private?: boolean,
     registry?: string, //runtime: origin registry instance
     distFolder?: string, //written at runtime, kept in json
-    srcFolder?: string, //written at runtime, kept in json
     namespace?: TrmManifestNamespace
 }

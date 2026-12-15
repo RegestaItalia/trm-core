@@ -1,8 +1,9 @@
 import { BinaryTransport } from "./BinaryTransport";
-import { fromAbapToDate, getFileSysSeparator, getPackageHierarchy } from "../commons";
+import { fromAbapToDate, getFileSysSeparator, getPackageHierarchy, multiProgressBar } from "../commons";
 import { FileNames } from "./FileNames";
 import { FilePaths } from "./FilePaths";
 import { R3transLogParser, ReleaseLogStep } from "./R3transLogParser";
+import { IMPORT_LOG_STEPS, ImportStepLog, TEST_IMPORT_LOG_STEPS } from "./ImportLogParser";
 import { Documentation } from "./Documentation";
 import { TrmTransportIdentifier } from "./TrmTransportIdentifier";
 import { TrmPackage } from "../trmPackage";
@@ -16,10 +17,45 @@ import { TROBJTYPE, E070, E071, E071K, E07T, TRKORR, TR_TARGET, DEVCLASS, TLINE,
 import { SystemConnector } from "../systemConnector";
 import chalk from "chalk";
 import { TransportTmsError } from "./TransportTmsError";
+import { getReleaseTpCheckReturnCode, isTpInternalReturnCode, TransportReleaseTpError } from "./TransportReleaseTpError";
+import { TransportExportStalledError } from "./TransportExportStalledError";
 import { assignTransportRole, recordTransportEvent, recordTransportImports, transportRole } from "../actionLog";
 import type { ActionLogTransportRole } from "../client/struct/ActionLog";
 
 export const COMMENT_OBJ: TROBJTYPE = 'ZTRM';
+
+/** Options of {@link Transport.import} and {@link Transport.importMultiple}. */
+export type TransportImportOptions = {
+    /**
+     * The import replaces the TRM backend the connection runs on (trm-server/trm-rest upgrade). While tp
+     * imports, no TRM API is called: the import is followed in the standard tp status table (TPSTAT, read
+     * with RFC_READ_TABLE), and the import isn't written to the action log (the caller records it once it
+     * has reconnected). TRM API calls during the import can leave a stale function library buffer
+     * behind (e.g. SAP_BASIS 702: the new function group fails to generate).
+     */
+    backendUpgrade?: boolean;
+};
+
+/** A tp status row (TPSTAT) with its timestamp key. */
+type TpStatusRow = TPSTAT & { timestamp: string };
+
+/** Release log state at a poll. */
+type ReleaseLogPollState = {
+    /** Export phases that ended. */
+    logResult: ReleaseLogStep[],
+    /** A phase started and didn't end yet. */
+    running: boolean,
+    /** Time since the log last changed. */
+    idleMs: number
+};
+
+type ReleaseLogPollResult = {
+    completed: boolean,
+    stalled: boolean,
+    state: ReleaseLogPollState,
+    logResult: ReleaseLogStep[],
+    releaseLog: string
+};
 
 
 const RELEASE_LOG_STEPS: { id: string, name: string, namePadding: string }[] = [
@@ -33,6 +69,19 @@ export class Transport {
      * Maximum time to wait for a release log to report every export step.
      */
     public static releaseLogTimeoutMs: number = 30 * 60 * 1000;
+
+    /**
+     * Maximum time the release log may stay unchanged while no export phase is running (one phase ended and
+     * the next didn't start): tp stopped on the application server, and the export would never end.
+     * A running phase (e.g. a long main export) isn't limited by this, only by {@link releaseLogTimeoutMs}.
+     */
+    public static releaseExportStallTimeoutMs: number = 10 * 60 * 1000;
+
+    /** After this long with no export phase running, a warning tells the user the export may be stuck. */
+    public static releaseExportIdleWarningMs: number = 2 * 60 * 1000;
+
+    /** A release that waits on its export longer than this shows its progress even when its log is skipped. */
+    public static releaseProgressQuietMs: number = 30 * 1000;
 
     private _fileNames: FileNames;
     private _e070: E070;
@@ -487,12 +536,7 @@ export class Transport {
     public async release(lock: boolean, skipLog: boolean, tmpFolder?: string): Promise<void> {
         //tp appends to the release log: an earlier export of the same request number may have left one
         const releaseLogOffset = await this._getReleaseLogSize();
-        try {
-            await SystemConnector.releaseTrkorr(this.trkorr, lock);
-        } finally {
-            //the status may have changed even if the call failed: re-read it
-            this._e070 = undefined;
-        }
+        await this._releaseTrkorr(lock);
         if (tmpFolder) {
             await this.readReleaseLog(tmpFolder, releaseLogOffset);
         } else {
@@ -500,6 +544,49 @@ export class Transport {
         }
         await this._refreshReusedTmsText();
     }
+
+    /**
+     * Releases the request. Before the export, SAP runs a tp test call that can fail with a tp internal error
+     * (02xx) for a short-lived reason of the system, such as a transport directory file in use: tp then
+     * stops before reading the request, which stays modifiable, so the release is tried again.
+     */
+    private async _releaseTrkorr(lock: boolean): Promise<void> {
+        for (var attempt = 1; ; attempt++) {
+            try {
+                await SystemConnector.releaseTrkorr(this.trkorr, lock);
+                return;
+            } catch (e) {
+                const returnCode = getReleaseTpCheckReturnCode(e);
+                if (!isTpInternalReturnCode(returnCode)) {
+                    throw e;
+                }
+                //never release again a request that went past the check
+                this._e070 = undefined;
+                var modifiable: boolean;
+                try {
+                    modifiable = ['D', 'L'].includes((await this.getE070())?.trstatus);
+                } catch (statusError) {
+                    Logger.log(`Couldn't read ${this.trkorr} status after a failed release: ${statusError?.message || statusError}`, true);
+                    throw e;
+                }
+                if (!modifiable) {
+                    throw e;
+                }
+                if (attempt >= Transport.RELEASE_TP_ATTEMPTS) {
+                    throw new TransportReleaseTpError(this.trkorr, SystemConnector.getDest(), returnCode, attempt, e);
+                }
+                const delay = Transport.RELEASE_TP_RETRY_DELAY_MS * attempt;
+                Logger.warning(`${this.trkorr} release check failed with tp internal error ${`${returnCode}`.padStart(4, '0')}, retrying in ${delay / 1000}s (attempt ${attempt + 1}/${Transport.RELEASE_TP_ATTEMPTS})`);
+                await setTimeout(delay);
+            } finally {
+                //the status may have changed even if the call failed: re-read it
+                this._e070 = undefined;
+            }
+        }
+    }
+
+    private static readonly RELEASE_TP_ATTEMPTS = 3;
+    private static readonly RELEASE_TP_RETRY_DELAY_MS = 5000;
 
     /**
      * Waits for the export appended to the release log after `offset`, without failing on its return code.
@@ -511,15 +598,22 @@ export class Transport {
         const tmpFolder = fs.mkdtempSync(path.join(tmpdir(), 'trm-release-'));
         var poll: Awaited<ReturnType<Transport['_pollReleaseLog']>>;
         try {
-            poll = await this._pollReleaseLog(tmpFolder, offset, () => {
-                Logger.loading(`${Transport.getTransportIcon()}  Releasing ${this.trkorr} (${Transport._formatDuration(Date.now() - started)})...`, skipLog);
+            poll = await this._pollReleaseLog(tmpFolder, offset, state => {
+                const elapsedMs = Date.now() - started;
+                // a quick release stays quiet when its log is skipped; a slow one tells the user what it waits for
+                const slow = elapsedMs >= Transport.releaseProgressQuietMs;
+                const status = slow ? `: ${Transport._describeReleasePhase(state)}` : '';
+                Logger.transportProgress({
+                    trkorr: this.trkorr,
+                    action: 'release',
+                    started,
+                    text: `${Transport.getTransportIcon()}  Releasing ${this.trkorr} (${Transport._formatDuration(elapsedMs)})${status}...`
+                }, skipLog && !slow);
             });
         } finally {
             fs.rmSync(tmpFolder, { recursive: true, force: true });
         }
-        if (!poll.completed) {
-            throw new Error(`Timed out waiting for transport ${this.trkorr} release log "${poll.releaseLog}".`);
-        }
+        this._assertReleasePollEnded(poll);
         const exitCode = Transport._releaseLogExitCode(poll.logResult);
         if (exitCode >= 8) {
             Logger.log(`${this.trkorr} export ended with return code ${exitCode}, check "${poll.releaseLog}"`, true);
@@ -556,7 +650,8 @@ export class Transport {
      * `offset` is the log size before the release: only what this release appended is read.
      */
     public async readReleaseLog(tmpFolder: string, offset: number = 0): Promise<number> {
-        const multibar = Logger.multibar('{stage} [{bar}] {exitCode} {result}', Transport.getTransportIcon());
+        // the icon is drawn two columns wide by some terminals: the space keeps the bar from covering its right half
+        const multibar = multiProgressBar('{stage} {bar} {exitCode} {result}', `${Transport.getTransportIcon()} `);
         const steps = RELEASE_LOG_STEPS.map(step => ({
             ...step,
             progress: 0,
@@ -569,7 +664,7 @@ export class Transport {
 
         var poll: Awaited<ReturnType<Transport['_pollReleaseLog']>>;
         try {
-            poll = await this._pollReleaseLog(tmpFolder, offset, logResult => {
+            poll = await this._pollReleaseLog(tmpFolder, offset, ({ logResult }) => {
                 for (const step of steps) {
                     const logStep = logResult.find(o => o.id === step.id) || { name: step.name, exitCode: null as number };
                     const parsedExitCode = R3transLogParser.parseExitCode(logStep.exitCode);
@@ -589,9 +684,7 @@ export class Transport {
             multibar.stop();
         }
 
-        if (!poll.completed) {
-            throw new Error(`Timed out waiting for transport ${this.trkorr} release log "${poll.releaseLog}".`);
-        }
+        this._assertReleasePollEnded(poll);
         const exitCode = Transport._releaseLogExitCode(poll.logResult);
         const result = R3transLogParser.parseExitCode(exitCode).type;
         if (result === 'ERROR') {
@@ -606,19 +699,26 @@ export class Transport {
     }
 
     /**
-     * Polls the release log until it reports every export step (`completed`) or the timeout expires.
+     * Polls the release log until it reports every export step (`completed`), the export stalls (`stalled`:
+     * no phase running and the log unchanged for {@link releaseExportStallTimeoutMs}) or the timeout expires.
      * `offset` is the log size before the release: only what this release appended is read.
      */
-    private async _pollReleaseLog(tmpFolder: string, offset: number, onPoll: (logResult: ReleaseLogStep[]) => void): Promise<{ completed: boolean, logResult: ReleaseLogStep[], releaseLog: string }> {
+    private async _pollReleaseLog(tmpFolder: string, offset: number, onPoll: (state: ReleaseLogPollState) => void): Promise<ReleaseLogPollResult> {
         const filePaths = await Transport._getFilePaths(this._fileNames);
         const localPath = path.join(tmpFolder, this._fileNames.releaseLog);
         const deadline = Date.now() + Transport.releaseLogTimeoutMs;
         var logResult: ReleaseLogStep[] = [];
         var completed = false;
+        var stalled = false;
+        var state: ReleaseLogPollState = { logResult, running: false, idleMs: 0 };
+        //size of the whole log at the last change, undefined while it's missing
+        var lastSize: number | undefined;
+        var lastChangeAt = Date.now();
+        var idleWarned = false;
 
         //the log is downloaded into the temporary folder: a local file system error is not "log not ready yet"
         fs.mkdirSync(tmpFolder, { recursive: true });
-        while (!completed && Date.now() < deadline) {
+        while (!completed && !stalled && Date.now() < deadline) {
             logResult = [];
             var logBinary: Buffer;
             try {
@@ -626,6 +726,10 @@ export class Transport {
             } catch (e) {
                 //log not written yet
                 logBinary = undefined;
+            }
+            if (logBinary?.length !== lastSize) {
+                lastSize = logBinary?.length;
+                lastChangeAt = Date.now();
             }
             //a log shorter than the offset was replaced, not appended to
             if (logBinary && logBinary.length >= offset) {
@@ -642,16 +746,87 @@ export class Transport {
                     fs.rmSync(localPath, { force: true });
                 }
             }
-            completed = RELEASE_LOG_STEPS.every(step => {
-                const logStep = logResult.find(o => o.id === step.id);
-                return logStep && logStep.exitCode !== null && logStep.exitCode !== undefined;
-            });
-            onPoll(logResult);
-            if (!completed) {
+            completed = RELEASE_LOG_STEPS.every(step => Transport._isReleaseStepEnded(logResult, step.id));
+            state = {
+                logResult,
+                running: Transport._isReleasePhaseRunning(logBinary),
+                idleMs: Date.now() - lastChangeAt
+            };
+            onPoll(state);
+            if (!completed && !state.running) {
+                if (state.idleMs >= Transport.releaseExportStallTimeoutMs) {
+                    stalled = true;
+                } else if (!idleWarned && state.idleMs >= Transport.releaseExportIdleWarningMs) {
+                    idleWarned = true;
+                    const { lastPhase, nextPhase } = Transport._getReleasePhases(logResult);
+                    Logger.warning(`${Transport.getTransportIcon()}  ${this.trkorr}: ${nextPhase} hasn't started ` +
+                        `${Transport._formatDuration(state.idleMs)} ${lastPhase ? `after ${lastPhase} ended` : 'after the release'}. ` +
+                        `tp may be stuck on the application server: waiting up to ${Transport._formatDuration(Transport.releaseExportStallTimeoutMs)} before giving up.`);
+                }
+            }
+            if (!completed && !stalled) {
                 await setTimeout(1000); //each second
             }
         }
-        return { completed, logResult, releaseLog: filePaths.releaseLog };
+        return { completed, stalled, state, releaseLog: filePaths.releaseLog, logResult };
+    }
+
+    /** Throws when the poll ended without the export reporting every phase. */
+    private _assertReleasePollEnded(poll: ReleaseLogPollResult): void {
+        if (poll.completed) {
+            return;
+        }
+        if (poll.stalled) {
+            const { lastPhase, nextPhase } = Transport._getReleasePhases(poll.logResult);
+            throw new TransportExportStalledError(this.trkorr, SystemConnector.getDest(), lastPhase, nextPhase, poll.state.idleMs, poll.releaseLog);
+        }
+        throw new Error(`Timed out waiting for transport ${this.trkorr} release log "${poll.releaseLog}" ` +
+            `(${Transport._describeReleasePhase(poll.state)}).`);
+    }
+
+    private static _isReleaseStepEnded(logResult: ReleaseLogStep[], id: string): boolean {
+        const logStep = logResult.find(o => o.id === id);
+        return !!logStep && logStep.exitCode !== null && logStep.exitCode !== undefined;
+    }
+
+    /**
+     * Whether the log ends inside a phase block (`ETP199X` opened, `ETP199` not yet closed): that phase is running.
+     * The parser only reports a phase once its block is closed.
+     */
+    private static _isReleasePhaseRunning(log: Buffer | undefined): boolean {
+        var open = false;
+        for (const line of (log?.toString('latin1') || '').split(/\r?\n/)) {
+            if (/^\d\s*ETP199X/i.test(line)) {
+                open = true;
+            } else if (/^\d\s*ETP199/i.test(line)) {
+                open = false;
+            }
+        }
+        return open;
+    }
+
+    /** The first export phase that hasn't ended, and the one before it. */
+    private static _getReleasePhases(logResult: ReleaseLogStep[]): { lastPhase?: string, nextPhase: string } {
+        const nextIndex = RELEASE_LOG_STEPS.findIndex(step => !Transport._isReleaseStepEnded(logResult, step.id));
+        if (nextIndex < 0) {
+            return { lastPhase: RELEASE_LOG_STEPS[RELEASE_LOG_STEPS.length - 1].name, nextPhase: RELEASE_LOG_STEPS[RELEASE_LOG_STEPS.length - 1].name };
+        }
+        return {
+            lastPhase: nextIndex > 0 ? RELEASE_LOG_STEPS[nextIndex - 1].name : undefined,
+            nextPhase: RELEASE_LOG_STEPS[nextIndex].name
+        };
+    }
+
+    /** What the export is doing, for the user: the running phase, or the phase it waits for. */
+    private static _describeReleasePhase(state: ReleaseLogPollState): string {
+        const { lastPhase, nextPhase } = Transport._getReleasePhases(state.logResult);
+        if (state.running) {
+            return `${nextPhase} in progress`;
+        }
+        if (!lastPhase) {
+            return 'waiting for tp to start the export';
+        }
+        return `${lastPhase} done, waiting for ${nextPhase}`;
     }
 
     /** Polling interval while the SAP status doesn't change: starts at 3 seconds, then backs off. */
@@ -702,12 +877,17 @@ export class Transport {
                 unchangedPolls = 0;
                 lastStatusKey = statusKey;
             }
-            if (ownStatus?.message) {
-                const unchanged = unchangedPolls > 0 ? `, unchanged since ${Transport._formatAbapTime(ownStatus.modtime)}` : '';
-                Logger.loading(`Importing ${this.trkorr} (${elapsed()}${unchanged}): ${ownStatus.message}...`, skipLog);
-            } else {
-                Logger.loading(`Importing ${this.trkorr} (${elapsed()})...`, skipLog);
-            }
+            const unchangedSince = ownStatus?.message && unchangedPolls > 0 ? Transport._formatAbapTime(ownStatus.modtime) : undefined;
+            Logger.transportProgress({
+                trkorr: this.trkorr,
+                action: 'import',
+                started,
+                text: ownStatus?.message
+                    ? `Importing ${this.trkorr} (${elapsed()}${unchangedSince ? `, unchanged since ${unchangedSince}` : ''}): ${ownStatus.message}...`
+                    : `Importing ${this.trkorr} (${elapsed()})...`,
+                step: ownStatus?.message || undefined,
+                unchangedSince
+            }, skipLog);
             if (Transport._isFinalStatus(ownStatus)) {
                 // the import is over: one queue read for the request return code
                 finalStatus = ownStatus;
@@ -763,6 +943,97 @@ export class Transport {
         return { rc, message };
     }
 
+    /**
+     * Import status rows of the target in the standard tp status table (TPSTAT): read with RFC_READ_TABLE,
+     * so it calls no TRM API (see {@link TransportImportOptions.backendUpgrade}).
+     */
+    private static async _readTpStatusRows(target: TMSSYSNAM): Promise<TpStatusRow[]> {
+        const rows: TpStatusRow[] = await SystemConnector.readTable('TPSTAT', [
+            { fieldName: 'COMMAND' },
+            { fieldName: 'TRKORR' },
+            { fieldName: 'TIMESTAMP' },
+            { fieldName: 'STATUS' },
+            { fieldName: 'STEP' },
+            { fieldName: 'RETCODE' },
+            { fieldName: 'MODDATE' },
+            { fieldName: 'MODTIME' },
+            { fieldName: 'MESSAGE' }
+        ], `TARSYSTEM EQ '${target.replace(/'/g, "''")}'`);
+        return rows.filter(row => !row.command || row.command === 'IMPORT');
+    }
+
+    /**
+     * The timestamps of the import status rows the target has before an import, to tell the row of the
+     * import apart. `undefined` when TPSTAT can't be read: the import is then followed with the TRM APIs.
+     */
+    private static async _tpStatusBaseline(target: TMSSYSNAM): Promise<Set<string> | undefined> {
+        try {
+            return new Set((await Transport._readTpStatusRows(target)).map(row => row.timestamp));
+        } catch (e) {
+            Logger.warning(`Can't read the tp status of ${target} (TPSTAT): the import is followed with the TRM APIs (${e instanceof Error ? e.message : String(e)})`, true);
+            return undefined;
+        }
+    }
+
+    /**
+     * Waits for the import of `trkorrs` (one tp command) in the standard tp status table, without calling the
+     * TRM APIs: the import row is the newest one not in `baseline`, the one of a requested transport if any (in
+     * a batch, tp writes a single row). The return code is tp's: in a batch, the whole batch's.
+     * `undefined` when the status can't be read anymore: the caller follows the import with the TRM APIs.
+     */
+    private static async _waitTpStatus(trkorrs: TRKORR[], target: TMSSYSNAM, baseline: Set<string>, skipLog: boolean): Promise<{ rc: number, message?: string } | undefined> {
+        const label = trkorrs.join(', ');
+        const started = Date.now();
+        let attempts = 0;
+        let readFailures = 0;
+        let unchangedPolls = 0;
+        let lastStatusKey: string;
+        Logger.loading(`Checking ${label} status...`, skipLog);
+        while (true) {
+            attempts++;
+            const interval = Transport._pollInterval(unchangedPolls);
+            Logger.log(`Attempt ${attempts}, reading tp status (TPSTAT) in ${interval / 1000} seconds...`, true);
+            await setTimeout(interval);
+            let rows: TpStatusRow[];
+            try {
+                rows = (await Transport._readTpStatusRows(target)).filter(row => !baseline.has(row.timestamp));
+                readFailures = 0;
+            } catch (e) {
+                if (++readFailures > 10) {
+                    Logger.warning(`Can't read the tp status of ${target} (TPSTAT): the import is followed with the TRM APIs (${e instanceof Error ? e.message : String(e)})`, true);
+                    return undefined;
+                }
+                Logger.log(`Unable to read ${target} tp status (attempt ${readFailures}), retrying: ${e}`, true);
+                continue;
+            }
+            rows.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+            const status = rows.find(row => trkorrs.includes(row.trkorr)) || rows[0];
+            const statusKey = status ? `${status.status}|${status.step}|${status.moddate}${status.modtime}|${status.message}` : undefined;
+            if (statusKey && statusKey === lastStatusKey) {
+                unchangedPolls++;
+            } else {
+                unchangedPolls = 0;
+                lastStatusKey = statusKey;
+            }
+            const unchangedSince = status?.message && unchangedPolls > 0 ? Transport._formatAbapTime(status.modtime) : undefined;
+            const elapsed = Transport._formatDuration(Date.now() - started);
+            Logger.transportProgress({
+                trkorr: trkorrs[0],
+                action: 'import',
+                started,
+                text: status?.message
+                    ? `Importing ${label} (${elapsed}${unchangedSince ? `, unchanged since ${unchangedSince}` : ''}): ${status.message}...`
+                    : `Importing ${label} (${elapsed})...`,
+                step: status?.message || undefined,
+                unchangedSince
+            }, skipLog);
+            if (Transport._isFinalStatus(status)) {
+                Logger.log(`${label} import check (TPSTAT) completed in ${Transport._formatDuration(Date.now() - started)}`, true);
+                return { rc: parseInt(status.retcode), message: status.message || undefined };
+            }
+        }
+    }
+
     /** tp status of a finished command: not running, with a numeric return code (8888 means running). */
     private static _isFinalStatus(status: TPSTAT): boolean {
         return !!status && status.status === 'F' && (!status.command || status.command === 'IMPORT')
@@ -799,6 +1070,8 @@ export class Transport {
             header: `K${trkorrNumber}.${trkorrFileExtension}`,
             data: `R${trkorrNumber}.${trkorrFileExtension}`,
             releaseLog: `${trkorrFileExtension}E${trkorrNumber}.${trkorrFileExtension}`,
+            importLogP: `${trkorrFileExtension}P${trkorrNumber}.${targetSystem}`,
+            importLogL: `${trkorrFileExtension}L${trkorrNumber}.${targetSystem}`,
             importLogH: `${trkorrFileExtension}H${trkorrNumber}.${targetSystem}`,
             importLogA: `${trkorrFileExtension}A${trkorrNumber}.${targetSystem}`,
             importLogI: `${trkorrFileExtension}I${trkorrNumber}.${targetSystem}`,
@@ -831,6 +1104,8 @@ export class Transport {
             header: `${dirTrans}${pathSeparator}cofiles${pathSeparator}${fileNames.header}`,
             data: `${dirTrans}${pathSeparator}data${pathSeparator}${fileNames.data}`,
             releaseLog: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.releaseLog}`,
+            importLogP: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogP}`,
+            importLogL: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogL}`,
             importLogH: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogH}`,
             importLogA: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogA}`,
             importLogI: `${dirTrans}${pathSeparator}log${pathSeparator}${fileNames.importLogI}`,
@@ -913,23 +1188,44 @@ export class Transport {
      */
     public static async readBinaryFiles(trkorr: TRKORR): Promise<Partial<BinaryTransport>> {
         const filePaths = await Transport._getFilePaths(Transport._getFileNames(trkorr, SystemConnector.getDest()));
-        const read = async (filePath: string): Promise<Buffer | undefined> => {
-            try {
-                const file = await SystemConnector.getBinaryFile(filePath);
-                return file && file.length > 0 ? file : undefined;
-            } catch (e) {
-                //RFC: exception key, REST: HTTP reason (wrapped in exceptionType or raw error message)
-                if (e?.exceptionType === 'NOT_FOUND' || e?.message === 'NOT_FOUND') {
-                    Logger.log(`File "${filePath}" not found.`, true);
-                    return undefined;
-                }
-                throw e;
-            }
-        };
         return {
-            header: await read(filePaths.header),
-            data: await read(filePaths.data)
+            header: await Transport._readOptionalFile(filePaths.header),
+            data: await Transport._readOptionalFile(filePaths.data)
         };
+    }
+
+    /**
+     * Reads the tp step logs of the last import of the transport into the connected system, in execution order:
+     * the test import log (`P`) with `test`, otherwise the logs of the import steps (`L`, `H`, `A`, `I`, `V`, `R`, `G`).
+     * Logs of steps that didn't run (missing or empty files) are left out; any other read error is rethrown.
+     */
+    public static async readImportLogs(trkorr: TRKORR, test: boolean): Promise<ImportStepLog[]> {
+        const fileNames = Transport._getFileNames(trkorr, SystemConnector.getDest());
+        const filePaths = await Transport._getFilePaths(fileNames);
+        const logs: ImportStepLog[] = [];
+        for (const step of test ? TEST_IMPORT_LOG_STEPS : IMPORT_LOG_STEPS) {
+            const key = `importLog${step}` as keyof FileNames & keyof FilePaths;
+            const log = await Transport._readOptionalFile(filePaths[key]);
+            if (log) {
+                logs.push({ step, fileName: fileNames[key], log });
+            }
+        }
+        return logs;
+    }
+
+    /** A file of the transport directory: a missing (`NOT_FOUND`) or empty file is `undefined`, any other read error is rethrown. */
+    private static async _readOptionalFile(filePath: string): Promise<Buffer | undefined> {
+        try {
+            const file = await SystemConnector.getBinaryFile(filePath);
+            return file && file.length > 0 ? file : undefined;
+        } catch (e) {
+            //RFC: exception key, REST: HTTP reason (wrapped in exceptionType or raw error message)
+            if (e?.exceptionType === 'NOT_FOUND' || e?.message === 'NOT_FOUND') {
+                Logger.log(`File "${filePath}" not found.`, true);
+                return undefined;
+            }
+            throw e;
+        }
     }
 
     /**
@@ -995,18 +1291,32 @@ export class Transport {
         }
     }
 
-    public static async importMultiple(transports: Transport[], target: TR_TARGET, forward: boolean = true): Promise<{ trkorr: TRKORR, rc: number, message?: string }[]> {
+    public static async importMultiple(transports: Transport[], target: TR_TARGET, forward: boolean = true, options: TransportImportOptions = {}): Promise<{ trkorr: TRKORR, rc: number, message?: string }[]> {
         if (forward) {
             for (const transport of transports) {
                 Logger.loading(`Forwarding transport ${transport.trkorr}`, true);
                 await Transport.forward(transport.trkorr, target);
             }
         }
+        const baseline = options.backendUpgrade ? await Transport._tpStatusBaseline(target) : undefined;
         Logger.loading(`Importing ${transports.map(o => o.trkorr).join(', ')} in batch`, true);
         try {
             await SystemConnector.importTransportMultiple(transports.map(o => o.trkorr), target, false);
         } catch (e) {
             throw new TransportTmsError('Import', transports.map(o => o.trkorr).join(', '), target, e);
+        }
+        if (baseline) {
+            // the import replaces the TRM backend: tp's batch status, no TRM API call until the caller reconnects
+            Logger.log(`Starting ${transports.map(o => o.trkorr).join(', ')} tp status check (TRM backend upgrade)`, true);
+            const batch = await Transport._waitTpStatus(transports.map(o => o.trkorr), target, baseline, false);
+            if (batch) {
+                return transports.map(transport => {
+                    transport._trTarget = target;
+                    transport.lastImportMessage = batch.message;
+                    Transport._printImportResult(transport.trkorr, batch.rc, batch.message, false);
+                    return { trkorr: transport.trkorr, rc: batch.rc, message: batch.message };
+                });
+            }
         }
         const results: { trkorr: TRKORR, rc: number, message?: string }[] = [];
         const originalLPrefix = Logger.getPrefix();
@@ -1027,14 +1337,16 @@ export class Transport {
                 Transport._printImportResult(transport.trkorr, queue.rc, queue.message, false);
                 results.push({ trkorr: transport.trkorr, rc: queue.rc, message: queue.message });
             }
-            await recordTransportImports(target, results);
+            if (!options.backendUpgrade) {
+                await recordTransportImports(target, results);
+            }
             return results;
         } finally {
             Logger.setPrefix(originalLPrefix);
         }
     }
 
-    public async import(test: boolean): Promise<number> {
+    public async import(test: boolean, options: TransportImportOptions = {}): Promise<number> {
         var rc: number;
         var message: string;
         if (!this._trTarget) {
@@ -1047,6 +1359,11 @@ export class Transport {
             await Transport.forward(this.trkorr, this._trTarget);
             this._forwardedTo = this._trTarget;
         }
+        const backendUpgrade = options.backendUpgrade && !test;
+        const baseline = backendUpgrade ? await Transport._tpStatusBaseline(this._trTarget) : undefined;
+        // the import replaces the TRM backend: tp's status, no TRM API call until the caller reconnects
+        const waitImport = async (): Promise<{ rc: number, message?: string }> =>
+            (baseline && await Transport._waitTpStatus([this.trkorr], this._trTarget, baseline, false)) || this._isInTmsQueue(false);
         Logger.loading(`Importing ${this.trkorr}${test ? ' (TEST IMPORT)' : ''}`, true);
         var result: Awaited<ReturnType<typeof SystemConnector.importTransport>>;
         try {
@@ -1063,7 +1380,7 @@ export class Transport {
             // only imported (or deleted) afterwards. Wait for the import recorded in the queue and take its return code.
             if (!test && rc < 8) {
                 Logger.log(`Waiting for transport ${this.trkorr} import to complete`, true);
-                const queue = await this._isInTmsQueue(false);
+                const queue = await waitImport();
                 if (queue.rc >= 0) {
                     rc = queue.rc;
                     message = queue.message;
@@ -1071,13 +1388,13 @@ export class Transport {
             }
         } else {
             Logger.log(`Starting transport ${this.trkorr} TMS queue status check`, true);
-            const queue = await this._isInTmsQueue(false);
+            const queue = await waitImport();
             rc = queue.rc;
             message = queue.message;
         }
         this.lastImportMessage = message;
         Transport._printImportResult(this.trkorr, rc, message, test);
-        if (!test) {
+        if (!test && !backendUpgrade) {
             await recordTransportImports(this._trTarget, [{ trkorr: this.trkorr, rc }]);
         }
         return rc;

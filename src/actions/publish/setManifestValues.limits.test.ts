@@ -21,7 +21,7 @@ function context(registryType: RegistryType, manifest: any, latestManifest?: any
         },
         runtime: {
             manifest: { name: 'test', version: '1.0.0', dependencies: [], postActivities: [], sapEntries: {}, ...manifest },
-            latest: { data: latestManifest ? { manifest: { name: 'test', version: '0.9.0', ...latestManifest } } : undefined },
+            previous: { data: latestManifest ? { manifest: { name: 'test', version: '0.9.0', ...latestManifest } } : undefined },
             sapPackage: {}
         },
         output: {}
@@ -44,7 +44,7 @@ describe('publish setManifestValues public registry limits', () => {
         expect(ctx.output.trmPackage).toBeUndefined();
     });
 
-    test('values copied from the latest release are checked', async () => {
+    test('values copied from the previous release are checked', async () => {
         const ctx = context(RegistryType.PUBLIC, {}, { description: LONG_DESCRIPTION });
         await expect(setManifestValues.run(ctx)).rejects.toThrow('Invalid manifest description for the public registry: Maximum length: 50 characters.');
     });

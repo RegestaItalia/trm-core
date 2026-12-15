@@ -15,6 +15,7 @@ import { join } from 'path';
 import { Logger } from 'trm-commons';
 import { SystemConnector } from '../systemConnector';
 import { Transport } from './Transport';
+import { TransportExportStalledError } from './TransportExportStalledError';
 
 const TRKORR = 'TSTK900001';
 
@@ -41,16 +42,31 @@ const FAILED_LOG = Buffer.from([
     step('183', 'EXPORT PREPARATION', '0'),
     step('150', 'MAIN EXPORT', '8')
 ].join('\n'));
+// RSXK900114 incident: export preparation ended, the main export never started
+const PREPARED_LOG = Buffer.from([
+    step('182', 'CHECK WRITEABILITY OF BUFFERS', '0'),
+    step('183', 'EXPORT PREPARATION', '0')
+].join('\n'));
+// the main export started (its block is open) and didn't end yet
+const MAIN_EXPORT_RUNNING_LOG = Buffer.from([
+    PREPARED_LOG.toString(),
+    `1 ETP199X######################################`,
+    `1 ETP150 MAIN EXPORT`,
+    `1 ETP101 transport order     : "${TRKORR}"`
+].join('\n'));
 // tp appends: an earlier export of the same request number (e.g. a reused number range) is left in the log
 const STALE_LOG = Buffer.from(FULL_LOG.toString() + '\n');
 
 describe('Transport.readReleaseLog', () => {
     const defaultTimeout = Transport.releaseLogTimeoutMs;
+    const defaultStallTimeout = Transport.releaseExportStallTimeoutMs;
+    const defaultIdleWarning = Transport.releaseExportIdleWarningMs;
+    const defaultQuiet = Transport.releaseProgressQuietMs;
     var baseFolder: string;
 
     beforeEach(() => {
         jest.clearAllMocks();
-        for (const method of ['loading', 'success', 'log', 'warning'] as const) {
+        for (const method of ['loading', 'success', 'log', 'warning', 'transportProgress'] as const) {
             jest.spyOn(Logger, method).mockImplementation(() => undefined as never);
         }
         baseFolder = mkdtempSync(join(tmpdir(), 'trm-release-log-'));
@@ -58,6 +74,9 @@ describe('Transport.readReleaseLog', () => {
 
     afterEach(() => {
         Transport.releaseLogTimeoutMs = defaultTimeout;
+        Transport.releaseExportStallTimeoutMs = defaultStallTimeout;
+        Transport.releaseExportIdleWarningMs = defaultIdleWarning;
+        Transport.releaseProgressQuietMs = defaultQuiet;
         rmSync(baseFolder, { recursive: true, force: true });
     });
 
@@ -173,5 +192,111 @@ describe('Transport.readReleaseLog', () => {
         (SystemConnector.getBinaryFile as jest.Mock).mockResolvedValue(FULL_LOG);
 
         await expect(new Transport(TRKORR).readReleaseLog(baseFolder, FULL_LOG.length + 100)).resolves.toBe(0);
+    });
+
+    describe('stalled export', () => {
+        beforeEach(() => {
+            Transport.releaseExportStallTimeoutMs = 1500;
+        });
+
+        test('fails when the main export never starts after export preparation', async () => {
+            (SystemConnector.getBinaryFile as jest.Mock)
+                .mockRejectedValueOnce(new Error('file not found')) // before the release
+                .mockResolvedValue(PREPARED_LOG);
+
+            const release = new Transport(TRKORR).release(false, true);
+            await expect(release).rejects.toThrow(TransportExportStalledError);
+            await expect(release).rejects.toThrow(`Export of transport ${TRKORR} stalled: EXPORT PREPARATION ended, but MAIN EXPORT didn't start`);
+            expect(SystemConnector.refreshTransportTmsTxt).not.toHaveBeenCalled();
+        }, 10000);
+
+        test('fails when the export never starts', async () => {
+            (SystemConnector.getBinaryFile as jest.Mock).mockRejectedValue(new Error('file not found'));
+
+            await expect(new Transport(TRKORR).release(false, true)).rejects.toThrow(`Export of transport ${TRKORR} stalled: the export didn't start`);
+        }, 10000);
+
+        test('fails in the release with progress bars too', async () => {
+            (SystemConnector.getBinaryFile as jest.Mock).mockResolvedValue(PREPARED_LOG);
+
+            await expect(new Transport(TRKORR).readReleaseLog(baseFolder)).rejects.toThrow(TransportExportStalledError);
+        }, 10000);
+
+        test("a running phase isn't a stall, however long the log stays unchanged", async () => {
+            Transport.releaseExportStallTimeoutMs = 500;
+            (SystemConnector.getBinaryFile as jest.Mock)
+                .mockRejectedValueOnce(new Error('file not found')) // before the release
+                .mockResolvedValueOnce(MAIN_EXPORT_RUNNING_LOG)
+                .mockResolvedValueOnce(MAIN_EXPORT_RUNNING_LOG)
+                .mockResolvedValueOnce(MAIN_EXPORT_RUNNING_LOG)
+                .mockResolvedValue(FULL_LOG);
+
+            await expect(new Transport(TRKORR).release(false, true)).resolves.toBeUndefined();
+            expect(Logger.warning).not.toHaveBeenCalled();
+        }, 10000);
+
+        test('a growing log restarts the stall clock', async () => {
+            Transport.releaseExportStallTimeoutMs = 1800;
+            (SystemConnector.getBinaryFile as jest.Mock)
+                .mockRejectedValueOnce(new Error('file not found')) // before the release
+                .mockRejectedValueOnce(new Error('file not found'))
+                .mockRejectedValueOnce(new Error('file not found'))
+                .mockResolvedValueOnce(PARTIAL_LOG)
+                .mockResolvedValueOnce(PARTIAL_LOG)
+                .mockResolvedValue(FULL_LOG);
+
+            await expect(new Transport(TRKORR).release(false, true)).resolves.toBeUndefined();
+        }, 10000);
+
+        test('warns once that the export may be stuck before giving up', async () => {
+            Transport.releaseExportIdleWarningMs = 0;
+            (SystemConnector.getBinaryFile as jest.Mock)
+                .mockRejectedValueOnce(new Error('file not found')) // before the release
+                .mockResolvedValue(PREPARED_LOG);
+
+            await expect(new Transport(TRKORR).release(false, true)).rejects.toThrow(TransportExportStalledError);
+            expect(Logger.warning).toHaveBeenCalledTimes(1);
+            expect((Logger.warning as jest.Mock).mock.calls[0][0]).toContain(`${TRKORR}: MAIN EXPORT hasn't started`);
+        }, 10000);
+
+        test('the overall timeout names the phase it waited for', async () => {
+            Transport.releaseExportStallTimeoutMs = defaultStallTimeout;
+            Transport.releaseLogTimeoutMs = 1500;
+            (SystemConnector.getBinaryFile as jest.Mock)
+                .mockRejectedValueOnce(new Error('file not found')) // before the release
+                .mockResolvedValue(PREPARED_LOG);
+
+            await expect(new Transport(TRKORR).release(false, true)).rejects.toThrow('(EXPORT PREPARATION done, waiting for MAIN EXPORT)');
+        }, 10000);
+    });
+
+    describe('release progress', () => {
+        test('a quick release with a skipped log stays quiet', async () => {
+            (SystemConnector.getBinaryFile as jest.Mock)
+                .mockRejectedValueOnce(new Error('file not found'))
+                .mockResolvedValueOnce(PREPARED_LOG)
+                .mockResolvedValue(FULL_LOG);
+
+            await new Transport(TRKORR).release(false, true);
+            const calls = (Logger.transportProgress as jest.Mock).mock.calls;
+            expect(calls.length).toBeGreaterThan(0);
+            expect(calls.every(([, debug]) => debug === true)).toBe(true);
+        }, 10000);
+
+        test('a slow release shows its progress and the phase it waits for, even with a skipped log', async () => {
+            Transport.releaseProgressQuietMs = 0;
+            (SystemConnector.getBinaryFile as jest.Mock)
+                .mockRejectedValueOnce(new Error('file not found'))
+                .mockResolvedValueOnce(PREPARED_LOG)
+                .mockResolvedValueOnce(MAIN_EXPORT_RUNNING_LOG)
+                .mockResolvedValue(FULL_LOG);
+
+            await new Transport(TRKORR).release(false, true);
+            const calls = (Logger.transportProgress as jest.Mock).mock.calls;
+            expect(calls.every(([, debug]) => debug === false)).toBe(true);
+            const texts = calls.map(([progress]) => progress.text);
+            expect(texts[0]).toContain(`Releasing ${TRKORR} (00:00): EXPORT PREPARATION done, waiting for MAIN EXPORT...`);
+            expect(texts[1]).toContain(': MAIN EXPORT in progress...');
+        }, 10000);
     });
 });

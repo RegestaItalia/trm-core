@@ -2,7 +2,7 @@ import { PackageDependencies } from "../../dependencies";
 import { TrmArtifact, TrmPackage } from "../../trmPackage";
 import { checkServerAuth, IActionContext, setSystemPackages, executeWorkflow, workflowCallbacks } from "..";
 import { ReleaseType } from "semver";
-import { DEVCLASS, TADIR, TR_TARGET, TRKORR, TRNSPACET, TRNSPACETT, ZTY_SER_OBJ } from "../../client";
+import { DEVCLASS, TADIR, TRKORR, TRNSPACET, TRNSPACETT, ZTY_SER_OBJ } from "../../client";
 import { TrmManifest, TrmManifestBase } from "../../manifest";
 import { AbstractRegistry } from "../../registry";
 import { Package } from "trm-registry-types";
@@ -23,6 +23,7 @@ import { updatePackageData } from "./updatePackageData";
 import { ActionLockScope, packageLockResource, withActionLockScope } from "../commons/utils";
 import { lockResources } from "./lockResources";
 import { simulatePublish } from "./simulatePublish";
+import type { TransportsProgress } from "./transportsProgress";
 import { logRegistry, runWithActionLog } from "../../actionLog";
 
 /** Input required to build and publish a TRM package release from the connected SAP system. */
@@ -111,22 +112,11 @@ export interface PublishActionInput {
 
 
         /**
-         * Manifest values supplied by the caller. Missing values may be copied from the latest
-         * release or collected interactively, depending on `publishData`.
+         * Manifest values supplied by the caller. Missing values may be copied from the previous
+         * release (see `keepLatestReleaseManifestValues`) or collected interactively, depending on `publishData`.
          */
         manifest?: TrmManifestBase;
     };
-
-    /**
-         * Data related to the origin system.
-         */
-    systemData?: {
-
-        /**
-         * TMS target assigned to generated publish transports. It is selected interactively when omitted.
-         */
-        transportTarget?: TR_TARGET;
-    }
 
     /**
      * Data related to package publish.
@@ -139,7 +129,8 @@ export interface PublishActionInput {
         noDependenciesDetection?: boolean,
 
         /**
-         * Merge unspecified manifest metadata from the latest release. Defaults to `true`.
+         * Merge unspecified manifest metadata from the previous release: the one installed on the
+         * system when it's published on the registry, otherwise the latest one. Defaults to `true`.
          */
         keepLatestReleaseManifestValues?: boolean,
 
@@ -165,16 +156,16 @@ export interface PublishActionInput {
         noCustomizingTransports?: boolean,
 
         /**
-         * Existing customizing request numbers to include. Retained transports from the latest
-         * release are merged into this list, except those listed in `dropCustomizingTransports`. Ignored when `noCustomizingTransports` is `true`.
+         * Existing customizing request numbers to include. Retained transports from the previous
+         * release (as for `keepLatestReleaseManifestValues`) are merged into this list, except those listed in `dropCustomizingTransports`. Ignored when `noCustomizingTransports` is `true`.
          */
         customizingTransports?: string[],
 
         /**
-         * Customizing transports carried over from the latest release to drop from this release,
-         * identified by their transport request number as published in the latest release.
+         * Customizing transports carried over from the previous release to drop from this release,
+         * identified by their transport request number as published in the previous release.
          * `all` drops every carried-over transport. An identifier that is not a customizing
-         * transport of the latest release, or that is also listed in `customizingTransports`,
+         * transport of the previous release, or that is also listed in `customizingTransports`,
          * fails the publish. When prompts are enabled, the remaining selection is still shown for
          * editing. Ignored when `noCustomizingTransports` is `true`.
          */
@@ -195,7 +186,15 @@ type EnrichedTransport = {
 type WorkflowRuntime = {
     /** Dependency analysis of the ABAP package, run once before the publish questions. */
     packageDependencies?: PackageDependencies,
+    /** Latest release on the registry: versions, dist-tags and visibility are checked against it. */
     latest: {
+        data: Package
+    },
+    /**
+     * Release the new one carries values over from (manifest values, customizing transports):
+     * the release installed on the system when it's published on the registry, otherwise the latest one.
+     */
+    previous: {
         data: Package
     },
     sapPackage: {
@@ -207,7 +206,6 @@ type WorkflowRuntime = {
     },
     abapGit: {
         dotAbapGit: DotAbapGit,
-        sourceCode: Buffer,
         object: ZTY_SER_OBJ[],
         excludedObjects: TADIR[]
     },
@@ -224,7 +222,9 @@ type WorkflowRuntime = {
         cust?: Transport[]
     },
     aggregatedTransports: Transport[],
-    stopWarningShown: boolean
+    stopWarningShown: boolean,
+    /** Bar shown while the generate steps create the release transports. */
+    transportsProgress?: TransportsProgress
 }
 
 /** Artifacts produced by a successful {@link publish} action. */
@@ -268,7 +268,6 @@ const WORKFLOW_NAME = 'publish';
  */
 export async function publish(inputData: PublishActionInput): Promise<PublishActionOutput> {
     inputData.contextData ??= {};
-    inputData.systemData ??= {};
     inputData.publishData ??= { keepLatestReleaseManifestValues: true };
     inputData.publishData.keepLatestReleaseManifestValues ??= true;
     inputData.publishData.customizingTransports ??= [];

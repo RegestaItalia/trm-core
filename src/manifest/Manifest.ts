@@ -48,11 +48,6 @@ export class Manifest {
         return this;
     }
 
-    public setSrcFolder(src: string): Manifest {
-        this._manifest.srcFolder = src;
-        return this;
-    }
-
     public setRegistryEndpoint(endpoint: string): void {
         this._manifest.registry = endpoint;
     }
@@ -66,7 +61,6 @@ export class Manifest {
             "description",
             "backwardsCompatible",
             "distFolder",
-            "srcFolder",
             "namespace",
             "website",
             "git",
@@ -540,16 +534,8 @@ export class Manifest {
         } else {
             delete manifestClone.distFolder;
         }
-        if (manifestClone.srcFolder) {
-            try {
-                manifestClone.srcFolder = manifestClone.srcFolder.replace(/^\//, '');
-                manifestClone.srcFolder = manifestClone.srcFolder.replace(/\/$/, '');
-            } catch (e) {
-                delete manifestClone.srcFolder;
-            }
-        } else {
-            delete manifestClone.srcFolder;
-        }
+        //legacy: artifacts used to carry the abapGit serialized source in a src folder
+        delete (manifestClone as any).srcFolder;
         if (manifestClone.postActivities && manifestClone.postActivities.length > 0) {
             var originalPostActivities = manifestClone.postActivities;
             delete manifestClone.postActivities;

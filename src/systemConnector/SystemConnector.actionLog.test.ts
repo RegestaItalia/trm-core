@@ -16,7 +16,8 @@ describe('SystemConnector action log', () => {
             deleteTmsTransport: jest.fn().mockResolvedValue(undefined),
             logActionStart: jest.fn().mockResolvedValue(undefined),
             logActionEnd: jest.fn().mockResolvedValue(undefined),
-            logTransportEvents: jest.fn().mockResolvedValue(undefined)
+            logTransportEvents: jest.fn().mockResolvedValue(undefined),
+            logActionOutput: jest.fn().mockResolvedValue(undefined)
         };
         SystemConnector.systemConnector = connector;
     });

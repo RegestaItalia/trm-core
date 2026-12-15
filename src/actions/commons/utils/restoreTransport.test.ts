@@ -1,5 +1,5 @@
 jest.mock('../../../systemConnector', () => ({
-    SystemConnector: { getDest: jest.fn(() => 'TST'), deleteTmsTransport: jest.fn() }
+    SystemConnector: { getDest: jest.fn(() => 'TST'), deleteTmsTransport: jest.fn(), readTmsQueue: jest.fn() }
 }));
 
 jest.mock('../../../transport', () => ({
@@ -65,6 +65,52 @@ describe('restore and revert of transports', () => {
         expect(SystemConnector.deleteTmsTransport).not.toHaveBeenCalled();
     });
 
+    describe('a released dummy tp refuses to take out of the queue', () => {
+        const tpError = new Error('Transport control program tp ended with error code 0203');
+
+        beforeEach(() => {
+            generated.canBeDeleted.mockResolvedValue(false);
+            (SystemConnector.deleteTmsTransport as jest.Mock).mockRejectedValue(tpError);
+        });
+
+        test('is left in the queue with a warning when already imported', async () => {
+            (SystemConnector.readTmsQueue as jest.Mock).mockResolvedValue([
+                { trkorr: 'DEVK900002', bufpos: '100', impsing: '', maxrc: '0004' },
+                { trkorr: 'DEVK900009', bufpos: '101', impsing: 'X', maxrc: '' }
+            ]);
+
+            await expect(revertPreparedTransport(generated)).resolves.toBeUndefined();
+            expect(SystemConnector.readTmsQueue).toHaveBeenCalledWith('TST');
+            expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('DEVK900002'), { important: true });
+        });
+
+        test('the latest queue entry decides: re-queued and not imported yet fails', async () => {
+            (SystemConnector.readTmsQueue as jest.Mock).mockResolvedValue([
+                { trkorr: 'DEVK900002', bufpos: '100', impsing: '', maxrc: '0004' },
+                { trkorr: 'DEVK900002', bufpos: '120', impsing: 'X', maxrc: '' }
+            ]);
+
+            await expect(revertPreparedTransport(generated)).rejects.toBe(tpError);
+        });
+
+        test.each([
+            ['not imported', [{ trkorr: 'DEVK900002', bufpos: '100', impsing: '', maxrc: '' }]],
+            ['not in the queue', []]
+        ])('fails when %s', async (_, queue) => {
+            (SystemConnector.readTmsQueue as jest.Mock).mockResolvedValue(queue);
+
+            await expect(revertPreparedTransport(generated)).rejects.toBe(tpError);
+            expect(Logger.warning).not.toHaveBeenCalled();
+        });
+
+        test('fails with the tp error when the queue can\'t be read', async () => {
+            (SystemConnector.readTmsQueue as jest.Mock).mockRejectedValue(new Error('no queue'));
+            jest.spyOn(Logger, 'log').mockImplementation(() => undefined as never);
+
+            await expect(revertPreparedTransport(generated)).rejects.toBe(tpError);
+        });
+    });
+
     test('nothing to do without a generated dummy', async () => {
         await revertPreparedTransport(undefined);
 
@@ -89,7 +135,7 @@ describe('restore and revert of transports', () => {
     });
 
     test('a restore of the running action is recorded as such, after its import', async () => {
-        const writer = { logActionStart: jest.fn().mockResolvedValue(undefined), logActionEnd: jest.fn().mockResolvedValue(undefined), logTransportEvents: jest.fn().mockResolvedValue(undefined) };
+        const writer = { logActionStart: jest.fn().mockResolvedValue(undefined), logActionEnd: jest.fn().mockResolvedValue(undefined), logTransportEvents: jest.fn().mockResolvedValue(undefined), logActionOutput: jest.fn().mockResolvedValue(undefined) };
         setActionLogWriter(writer);
         try {
             restored.import.mockResolvedValue(4);

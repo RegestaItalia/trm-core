@@ -4,6 +4,7 @@ import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
 import { createHash } from "crypto";
 import { registryKey } from "../../registry";
+import { updateTrmPackageDataResiliently } from "../commons/utils";
 
 /**
  * Workflow step that records the published release in the origin system's TRM package table.
@@ -23,7 +24,7 @@ export const updatePackageData: Step<PublishWorkflowContext> = {
             //registry may have modified the artifact during publish: its integrity takes precedence
             const integrity = context.output.trmPackage.getPublishedIntegrity()
                 ?? createHash("sha512").update(context.output.trmArtifact.binary).digest("base64");
-            await SystemConnector.updateTrmPackageData({
+            await updateTrmPackageDataResiliently({
                 package_name: context.rawInput.packageData.name,
                 package_registry: registryKey(context.rawInput.packageData.registry),
                 manifest: Buffer.from(context.runtime.manifestXml, 'utf8'),

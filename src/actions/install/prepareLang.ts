@@ -3,7 +3,7 @@ import { InstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
 import { Transport, TrmTransportIdentifier } from "../../transport";
-import { TransportImportError } from "../../transport/TransportImportError";
+import { assertImport } from "../../transport/ImportLogs";
 import { stopWarning } from "../stopWarning";
 import { lacksTrmBackendApis, revertPreparedTransport, withScopedPrefix } from "../commons/utils";
 import { TRKORR } from "../../client";
@@ -76,7 +76,7 @@ export const prepareLang: Step<InstallWorkflowContext> = {
             } else {
                 Logger.loading(`Testing import...`);
                 const testRc = await context.runtime.transports.lang.instance.import(true);
-                TransportImportError.assert(context.runtime.transports.lang.instance.trkorr, testRc, `Test import of translations`, context.runtime.transports.lang.instance.lastImportMessage, context.ignoreImportErrors);
+                await assertImport(context.runtime.transports.lang.instance.trkorr, testRc, `Test import of translations`, context.runtime.transports.lang.instance.lastImportMessage, { ignore: context.ignoreImportErrors, test: true, transLogFolder: context.transLogFolder });
             }
         });
     },

@@ -2,7 +2,7 @@ import { Step } from "@simonegaffurini/sammarksworkflow";
 import { InstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { Transport, TrmTransportIdentifier } from "../../transport";
-import { TransportImportError } from "../../transport/TransportImportError";
+import { assertImport } from "../../transport/ImportLogs";
 import { DeletionKey } from "../../registry";
 import { deletePlannedTemporaryPackages, generateCleanupDeletions, revertCleanupDeletions, TRM_FIXED_TADIR_TRANSPORTS, withScopedPrefix } from "../commons/utils";
 import { customizingRows, incomingRegistryTransports } from "./planUpdateCleanup";
@@ -91,7 +91,7 @@ export const importUpdateDeletion: Step<InstallWorkflowContext> = {
                 try {
                     Logger.loading(`Importing ${deletion.trkorr}...`);
                     const rc = await deletion.import(false);
-                    TransportImportError.assert(deletion.trkorr, rc, `Import of deletion transport`, deletion.lastImportMessage, context.ignoreImportErrors);
+                    await assertImport(deletion.trkorr, rc, `Import of deletion transport`, deletion.lastImportMessage, { ignore: context.ignoreImportErrors, transLogFolder: context.transLogFolder });
                 } catch (error) {
                     Logger.warning(`Cleanup of ${context.rawInput.packageData.name} ${plan.installedVersion} failed: ${error instanceof Error ? error.message : String(error)}`, { important: true });
                     Logger.warning(`${context.rawInput.packageData.name} ${context.runtime.package.data.manifest.version} is installed. Objects of ${plan.installedVersion} it doesn't ship may be left: check ${deletion.trkorr} in STMS.`, { important: true });

@@ -22,6 +22,7 @@ describe("install action-lock release", () => {
     jest.spyOn(SystemConnector, "logActionStart").mockResolvedValue(undefined);
     jest.spyOn(SystemConnector, "logActionEnd").mockResolvedValue(undefined);
     jest.spyOn(SystemConnector, "logTransportEvents").mockResolvedValue(undefined);
+    jest.spyOn(SystemConnector, "logActionOutput").mockResolvedValue(undefined);
     let warning: jest.SpyInstance;
     const inputData = { packageData: { name: "pkg", registry: { endpoint: "registry" } } } as any;
 
@@ -162,6 +163,36 @@ describe("install action-lock release", () => {
 
         expect(SystemConnector.logActionStart).not.toHaveBeenCalled();
         expect(acquire).toHaveBeenCalledTimes(1);
+    });
+
+    test("trm-server upgrades a backend without the full output: the action log is written, the output isn't", async () => {
+        const registry = { endpoint: "public", getRegistryType: () => 1 };
+        (resolveInstallPackage as jest.Mock).mockResolvedValue({ name: "trm-server", registry });
+        (getMissingTrmBackendApis as jest.Mock).mockResolvedValue(['trmRest72']);
+        (executeWorkflow as jest.Mock).mockResolvedValue({ output: { manifest: { name: "trm-server" } } });
+        (SystemConnector.logActionStart as jest.Mock).mockClear();
+        (SystemConnector.logActionEnd as jest.Mock).mockClear();
+        (SystemConnector.logActionOutput as jest.Mock).mockClear();
+
+        await install({ packageData: { name: "trm-server", registry } } as any);
+
+        expect(SystemConnector.logActionStart).toHaveBeenCalledTimes(1);
+        expect(SystemConnector.logActionEnd).toHaveBeenCalledTimes(1);
+        expect(SystemConnector.logActionOutput).not.toHaveBeenCalled();
+    });
+
+    test("any other install sends its full output", async () => {
+        (executeWorkflow as jest.Mock).mockImplementation(async () => {
+            Logger.log("installing pkg", true);
+            return { output: { manifest: { name: "pkg" } } };
+        });
+        (SystemConnector.logActionOutput as jest.Mock).mockClear();
+
+        await install(inputData);
+
+        expect(getMissingTrmBackendApis).not.toHaveBeenCalled();
+        const rows = (SystemConnector.logActionOutput as jest.Mock).mock.calls.map(call => call[1]).flat();
+        expect(rows.map((row: any) => row.text)).toEqual(expect.arrayContaining([expect.stringContaining("installing pkg")]));
     });
 
     test("a simulated install writes no action log", async () => {

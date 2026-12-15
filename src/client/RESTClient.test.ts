@@ -13,6 +13,18 @@ describe('RESTClient deleteTmsTransport', () => {
     });
 });
 
+describe('RESTClient resetTableBuffer', () => {
+    it('posts the normalized table name', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const post = jest.fn().mockResolvedValue({});
+        (client as any)._axiosInstance = { post };
+
+        await client.resetTableBuffer(' tdevc ');
+
+        expect(post).toHaveBeenCalledWith('/reset_table_buffer', { tabname: 'TDEVC' });
+    });
+});
+
 describe('RESTClient deleteTemporaryPackage', () => {
     it('calls the trm-rest method that exists, otherwise the server answers METHOD_CALL_EXCEPTION', async () => {
         const client = Object.create(RESTClient.prototype) as RESTClient;
@@ -91,6 +103,18 @@ describe('RESTClient getTransportLayers', () => {
     });
 });
 
+describe('RESTClient getClient', () => {
+    it('reads the client of the REST system, which creates and changes the transports', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const get = jest.fn().mockResolvedValue({ data: { client: '001', cccoractiv: '3' } });
+        (client as any)._axiosInstance = { get };
+
+        await expect(client.getClient()).resolves.toEqual({ mandt: '001', cccoractiv: '3' });
+
+        expect(get).toHaveBeenCalledWith('/get_client');
+    });
+});
+
 describe('RESTClient action log', () => {
     it('posts the action log to the trm-rest methods with the RFC field names', async () => {
         const client = Object.create(RESTClient.prototype) as RESTClient;
@@ -108,6 +132,24 @@ describe('RESTClient action log', () => {
                 { trkorr: 'TRMK900002', role: '', event: 'CREATE', target: '', retcode: '' }
             ] }],
             ['/log_action_end', { action_id: 'A'.repeat(32), status: 'B', version: '1.2.3' }]
+        ]);
+    });
+
+    it('posts the full output of an action with the /ATRM/LOG_OUT field names', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const post = jest.fn().mockResolvedValue({});
+        (client as any)._axiosInstance = { post };
+
+        await client.logActionOutput('A'.repeat(32), [
+            { lineType: 'ERR ', loggedAt: '20261210105605.1230000', debug: false, cont: false, text: 'failed' },
+            { lineType: 'ERR ', loggedAt: '20261210105605.1230000', debug: true, cont: true, text: 'details' }
+        ]);
+
+        expect(post.mock.calls).toEqual([
+            ['/log_action_output', { action_id: 'A'.repeat(32), lines: [
+                { line_type: 'ERR ', logged_at: '20261210105605.1230000', debug: '', cont: '', text: 'failed' },
+                { line_type: 'ERR ', logged_at: '20261210105605.1230000', debug: 'X', cont: 'X', text: 'details' }
+            ] }]
         ]);
     });
 });

@@ -12,7 +12,8 @@ import { TransportEntries } from "./TransportEntries";
 import { SystemRuntimeInfo } from "./SystemRuntimeInfo";
 import { normalizeSystemLevel } from "../systemConnector/SystemInfo";
 import { ActionLockKey } from "./struct/ActionLockKey";
-import { ActionLogEvent, ActionLogStart, ActionLogStatus } from "./struct/ActionLog";
+import { ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./struct/ActionLog";
+import { actionLogOutputRow } from "./actionLogOutputRow";
 import { actionLogEventRow } from "./actionLogEventRow";
 import { logMessageLog, parseMessageLog } from "./messageLog";
 import { Agent as HttpsAgent } from "https";
@@ -68,6 +69,13 @@ export class RESTClient implements IClient {
         await this._axiosInstance.post('/log_tr_events', {
             action_id: actionId,
             events: events.map(actionLogEventRow)
+        });
+    }
+
+    public async logActionOutput(actionId: string, lines: ActionLogOutputLine[]): Promise<void> {
+        await this._axiosInstance.post('/log_action_output', {
+            action_id: actionId,
+            lines: lines.map(actionLogOutputRow)
         });
     }
     protected _axiosInstance: AxiosInstance;
@@ -625,6 +633,12 @@ export class RESTClient implements IClient {
         });
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        await this._axiosInstance.post('/reset_table_buffer', {
+            tabname: tabname.trim().toUpperCase()
+        });
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         const result = (await this._axiosInstance.get('/get_dot_abapgit', {
             responseType: 'arraybuffer',
@@ -806,6 +820,15 @@ export class RESTClient implements IClient {
     public async getTransportTargets(): Promise<components.TARSYSTEM[]> {
         const result = (await this._axiosInstance.get('/get_tr_targets')).data;
         return result.targets;
+    }
+
+    /** The client of the system the REST service runs on, not of the RFC destination: transports are created and changed there. */
+    public async getClient(): Promise<struct.T000> {
+        const result = (await this._axiosInstance.get('/get_client')).data;
+        return {
+            mandt: result.client,
+            cccoractiv: result.cccoractiv || ''
+        };
     }
 
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {

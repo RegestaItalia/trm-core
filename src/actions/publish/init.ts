@@ -7,12 +7,12 @@ import { clean, inc, parse, prerelease, rcompare, valid } from "semver";
 import { SystemConnector } from "../../systemConnector";
 import { RegistryPackageNotFoundError, RegistryType } from "../../registry";
 import chalk from "chalk";
-import { setTransportTarget } from "../commons/prompts";
 import { validateDevclass } from "../../validators";
 import { DotAbapGit } from "../../abapgit";
 import { minimatch } from "minimatch";
 import { getOwningInstallation, logObjectsLocks } from "../commons/utils";
 import { checkPackageDependencies } from "./findDependencies";
+import { Package } from "trm-registry-types";
 
 function nextPrerelease(version: string, identifier?: string): string | null {
     const pre = prerelease(version);
@@ -25,6 +25,42 @@ function nextPrerelease(version: string, identifier?: string): string | null {
     } else {
         //the first prerelease of a version is <version>-0: semver would bump a release version (1.0.0 -> 1.0.1-0)
         return pre ? inc(version, "prerelease", currentId) : `${valid(version)}-0`;
+    }
+}
+
+/**
+ * Returns the release a remote publish carries values over from: the one installed on the system
+ * (same name and registry), as published on the registry, so manifest values and customizing
+ * transports come from the same release. The latest release is used when the package isn't
+ * installed or the installed version can't be read from the registry.
+ */
+async function getPreviousRelease(context: PublishWorkflowContext): Promise<Package | undefined> {
+    const latest = context.runtime.latest.data;
+    if (!latest) {
+        return undefined;
+    }
+    const { name, registry } = context.rawInput.packageData;
+    const installed = (context.rawInput.contextData.systemPackages || []).find(o =>
+        o.compareName(name) && o.compareRegistry(registry) && !!o.manifest
+    );
+    const installedVersion = installed?.manifest.get().version;
+    if (!installedVersion || installedVersion === latest.dist_tags.latest) {
+        return latest;
+    }
+    if (!latest.versions.includes(installedVersion)) {
+        Logger.warning(`Installed version "${installedVersion}" is not available on the registry: values are carried over from the latest release "${latest.dist_tags.latest}".`);
+        return latest;
+    }
+    try {
+        const previous = await registry.getPackage(name, installedVersion);
+        Logger.info(`Carrying over manifest values and customizing transports from the installed release "${installedVersion}"`);
+        return previous;
+    } catch (e) {
+        if (e instanceof RegistryPackageNotFoundError) {
+            Logger.warning(`Installed version "${installedVersion}" is not available on the registry: values are carried over from the latest release "${latest.dist_tags.latest}".`);
+            return latest;
+        }
+        throw e;
     }
 }
 
@@ -97,7 +133,7 @@ function getHighestPrerelease(versions: string[], baseVersion: string, identifie
  * 
  * 8- read namespace
  * 
- * 9- read abapGit source code (if abapgit installed)
+ * 9- read abapGit object paths (if abapgit installed)
  * 
  * 10- remove gitignore objects (if abapgit installed)
  * 
@@ -114,13 +150,15 @@ export const init: Step<PublishWorkflowContext> = {
             latest: {
                 data: undefined
             },
+            previous: {
+                data: undefined
+            },
             sapPackage: {
                 objects: [],
                 namespace: undefined
             },
             abapGit: {
                 dotAbapGit: undefined,
-                sourceCode: undefined,
                 object: [],
                 excludedObjects: []
             },
@@ -247,7 +285,8 @@ export const init: Step<PublishWorkflowContext> = {
         //on automatic version, manual validation by user
         Logger.loading(`Validating version...`);
         var automaticVersion: boolean = false;
-        if (context.rawInput.packageData.registry.getRegistryType() === RegistryType.LOCAL) {
+        const isLocal = context.rawInput.packageData.registry.getRegistryType() === RegistryType.LOCAL;
+        if (isLocal) {
             //the target file is overwritten, it's not a previous release of this package:
             //every local artifact is a standalone publication
             Logger.log(`Local publish: target file is not read as latest release`, true);
@@ -262,11 +301,13 @@ export const init: Step<PublishWorkflowContext> = {
                 }
             }
         }
+        context.runtime.previous.data = isLocal ? context.runtime.latest.data : await getPreviousRelease(context);
         if (context.runtime.latest.data) {
             if (!context.runtime.latest.data.dist_tags.latest) {
                 throw new Error(`Package has no latest distribution tag assigned! Unable to locate latest release.`);
             }
-            const publishedVersions = context.runtime.latest.data.versions.concat(context.runtime.latest.data.yanked_versions);
+            //a local export is a standalone file: the installed release only suggests the version, any version can be exported
+            const publishedVersions = isLocal ? [] : context.runtime.latest.data.versions.concat(context.runtime.latest.data.yanked_versions);
             if (!context.rawInput.packageData.version || !valid(context.rawInput.packageData.version)) {
                 context.rawInput.packageData.version = inc(context.runtime.latest.data.dist_tags.latest, context.rawInput.packageData.inc || "patch");
                 automaticVersion = true;
@@ -318,7 +359,7 @@ export const init: Step<PublishWorkflowContext> = {
                         //compare the version as it will be stored (cleaned)
                         const version = clean(v || '');
                         if (version) {
-                            const publishedVersions = context.runtime.latest.data
+                            const publishedVersions = context.runtime.latest.data && !isLocal
                                 ? context.runtime.latest.data.versions.concat(context.runtime.latest.data.yanked_versions)
                                 : [];
                             if (publishedVersions.includes(version)) {
@@ -390,20 +431,19 @@ export const init: Step<PublishWorkflowContext> = {
             }
         }
 
-        //9- read abapGit source code (if abapgit installed)
-        //this step is right at the beginning to ensure locks
-        //unfortunately, we have to read the whole source code to figure out the objects path, and evetually ignore gitignored objects
+        //9- read abapGit object paths (if abapgit installed)
+        //abapGit is only used to honour the .abapgit.xml ignore list: the serialized source is never packed into the artifact
+        //unfortunately, the source has to be serialized to figure out the objects path, and eventually ignore gitignored objects
         //so it's mandatory to do this before checking for locks :(
         try {
             const sourceCode = await SystemConnector.getAbapgitSource(context.rawInput.packageData.devclass);
-            context.runtime.abapGit.sourceCode = sourceCode.zip;
-            context.runtime.abapGit.object = sourceCode.objects;
+            context.runtime.abapGit.object = sourceCode.objects || [];
         } catch {
             Logger.log(`Couldn't read source code!`, true);
         }
 
         //10- remove gitignore objects (if abapgit installed)
-        if (context.runtime.abapGit.sourceCode && context.runtime.abapGit.object.length > 0) {
+        if (context.runtime.abapGit.object.length > 0) {
             try {
                 context.runtime.abapGit.dotAbapGit = await DotAbapGit.fromDevclass(context.rawInput.packageData.devclass);
             } catch {
@@ -434,7 +474,7 @@ export const init: Step<PublishWorkflowContext> = {
         //check that after gitignore there are still objects
         if (context.runtime.sapPackage.objects.filter(o => !(o.pgmid === 'R3TR' && o.object === 'DEVC')).length === 0) {
             //no more objects, print what was excluded from gitignore
-            context.runtime.abapGit.excludedObjects.forEach(o => Logger.info(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
+            context.runtime.abapGit.excludedObjects.forEach(o => Logger.warning(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
             throw new Error(`ABAP package "${context.rawInput.packageData.devclass}" doesn't contain any object!`);
         }
 
@@ -454,19 +494,10 @@ export const init: Step<PublishWorkflowContext> = {
             Logger.log(`All objects released, continue`, true);
         }
 
-        //12- check/set system target
-        Logger.loading(`Checking system target...`);
-        context.rawInput.systemData.transportTarget = await setTransportTarget(
-            context.rawInput.contextData.noInquirer,
-            await SystemConnector.getTransportTargets(),
-            context.rawInput.systemData.transportTarget,
-            "Publish transport target"
-        );
-
         Logger.info(`Ready to publish ${context.rawInput.packageData.name} v${context.rawInput.packageData.version}`);
         Logger.info(`Package visibility: ${chalk.bold(isPrivate ? 'private' : 'public')}`);
         //this is the right time to show the excluded objects
-        context.runtime.abapGit.excludedObjects.forEach(o => Logger.info(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
+        context.runtime.abapGit.excludedObjects.forEach(o => Logger.warning(`Excluding ${o.pgmid} ${o.object} ${o.objName} (.abapgit gitignore)`));
 
         context.runtime.manifest.name = context.rawInput.packageData.name;
         context.runtime.manifest.version = context.rawInput.packageData.version;

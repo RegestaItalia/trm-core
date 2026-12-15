@@ -55,7 +55,19 @@ describe('registry publish status', () => {
         accepted();
         get.mockResolvedValue({ data: { progress_pool_url: '', steps: 5, current_step: 5, data: { error: 'Invalid package manifest' } } });
 
-        await expect(registry().publish('pkg', '1.0.0', artifact)).rejects.toThrow('Registry rejected publish: Invalid package manifest');
+        await expect(registry().publish('pkg', '1.0.0', artifact)).rejects.toThrow('Registry rejected pkg 1.0.0: Invalid package manifest (publish reference 1)');
+    });
+
+    test('shows the registry message of a rejection with the publish reference', async () => {
+        post.mockResolvedValue({
+            status: 202,
+            data: { progress_pool_url: 'https://trmregistry.com/status/77c45519-e69f-45cf-aae2-55ca2ac91b1d', steps: 5, current_step: 0 }
+        });
+        get.mockResolvedValue({ data: { progress_pool_url: '', steps: 5, current_step: 5, data: { error: ' The registry could not process this release, so it was not published. ' } } });
+
+        await expect(registry().publish('pkg', '1.0.0', artifact)).rejects.toThrow(
+            'Registry rejected pkg 1.0.0: The registry could not process this release, so it was not published. (publish reference 77c45519-e69f-45cf-aae2-55ca2ac91b1d)'
+        );
     });
 
     test('tolerates transient status polling failures', async () => {

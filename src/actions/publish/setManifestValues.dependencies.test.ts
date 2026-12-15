@@ -18,7 +18,7 @@ function context(dependencies: any[], noInquirer = true) {
         },
         runtime: {
             manifest: { name: 'test', version: '1.0.0', dependencies, postActivities: [], sapEntries: {} },
-            latest: { data: undefined },
+            previous: { data: undefined },
             sapPackage: {}
         },
         output: {}

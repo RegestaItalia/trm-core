@@ -1,6 +1,10 @@
 jest.mock('../../systemConnector', () => ({
     SystemConnector: {
         restoreInstallMetadata: jest.fn(),
+        getTrmPackageData: jest.fn(),
+        isStateless: jest.fn(() => false),
+        closeConnection: jest.fn(),
+        connect: jest.fn(),
         getDest: jest.fn(() => 'TST')
     }
 }));
@@ -8,6 +12,7 @@ jest.mock('../../systemConnector', () => ({
 import { Logger } from 'trm-commons';
 import { SystemConnector } from '../../systemConnector';
 import { removePackageData } from './removePackageData';
+import { RFCClientError } from '../../client/RFCClientError';
 
 const row = {
     package_name: 'pkg',
@@ -93,6 +98,22 @@ describe('removePackageData', () => {
 
         expect(SystemConnector.restoreInstallMetadata).toHaveBeenCalledTimes(2);
         expect((SystemConnector.restoreInstallMetadata as jest.Mock).mock.calls[1][0].packageExists).toBe(true);
+    });
+
+    test('a restored row committed before its BAdI failed to load is not a revert failure', async () => {
+        jest.spyOn(Logger, 'warning').mockImplementation(() => undefined as never);
+        const loadError = () => new RFCClientError('LOAD_PROGRAM_CLASS_MISMATCH', {} as any, {}, 'Class interface changed at runtime.');
+        (SystemConnector.restoreInstallMetadata as jest.Mock).mockRejectedValue(loadError());
+        (SystemConnector.getTrmPackageData as jest.Mock).mockResolvedValue(row);
+        const ctx = context();
+        ctx.revert.metadataRemoveStarted = true;
+        ctx.revert.metadataPreviousPackageRow = row;
+
+        await expect(removePackageData.revert(ctx)).resolves.toBeUndefined();
+
+        expect(SystemConnector.restoreInstallMetadata).toHaveBeenCalledTimes(2);
+        expect(SystemConnector.connect).toHaveBeenCalledTimes(2);
+        expect(Logger.warning).toHaveBeenCalled();
     });
 
     test('revert does nothing when the removal never started', async () => {

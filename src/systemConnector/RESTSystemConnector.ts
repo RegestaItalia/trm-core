@@ -9,7 +9,7 @@ import { SystemConnectorBase } from "./SystemConnectorBase";
 import { RESTConnection } from "./RESTConnection";
 import { ClientError, RESTClient, RESTClientError, SapMessage, TransportEntries } from "../client";
 import { SystemConnectorSupportedBulk } from "./SystemConnectorSupportedBulk";
-import { ActionLockKey, ActionLogEvent, ActionLogStart, ActionLogStatus } from "./ActionLock";
+import { ActionLockKey, ActionLogEvent, ActionLogOutputLine, ActionLogStart, ActionLogStatus } from "./ActionLock";
 import { summarizeForLog } from "../commons/summarizeForLog";
 import type { SystemInfo } from "./SystemInfo";
 import type { TrmBackendApis } from "../actions/commons/utils/trmBackend";
@@ -64,6 +64,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
 
     public logTransportEvents(actionId: string, events: ActionLogEvent[]): Promise<void> {
         return this._client.logTransportEvents(actionId, events);
+    }
+
+    public logActionOutput(actionId: string, lines: ActionLogOutputLine[]): Promise<void> {
+        return this._client.logActionOutput(actionId, lines);
     }
     private _dest: components.SYSYSID;
     private _lang: string;
@@ -195,6 +199,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
 
     public async closeConnection(): Promise<void> {
         //
+    }
+
+    public invalidateMetadata(): void {
+        // REST has no client-side RFC metadata cache
     }
 
     public async checkConnection(): Promise<boolean> {
@@ -349,6 +357,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
         return this._client.refreshTransportTmsTxt(trkorr);
     }
 
+    public async resetTableBuffer(tabname: components.TABNAME): Promise<void> {
+        return this._client.resetTableBuffer(tabname);
+    }
+
     public async getDotAbapgit(devclass: components.DEVCLASS): Promise<Buffer> {
         return this._client.getDotAbapgit(devclass);
     }
@@ -407,6 +419,10 @@ export class RESTSystemConnector extends SystemConnectorBase implements ISystemC
 
     public async getTransportTargets(): Promise<components.TARSYSTEM[]> {
         return this._client.getTransportTargets();
+    }
+
+    public async getClient(): Promise<struct.T000> {
+        return this._client.getClient();
     }
 
     public async getTransportLayers(target: components.TARSYSTEM): Promise<components.DEVLAYER[]> {

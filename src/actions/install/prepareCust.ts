@@ -3,7 +3,7 @@ import { InstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
 import { Transport, TrmTransportIdentifier } from "../../transport";
-import { TransportImportError } from "../../transport/TransportImportError";
+import { assertImport } from "../../transport/ImportLogs";
 import { stopWarning } from "../stopWarning";
 import { lacksTrmBackendApis, revertPreparedTransport, withScopedPrefix } from "../commons/utils";
 import { TRKORR } from "../../client";
@@ -79,7 +79,7 @@ export const prepareCust: Step<InstallWorkflowContext> = {
                 } else {
                     Logger.loading(`Testing import...`);
                     const testRc = await cust.instance.import(true);
-                    TransportImportError.assert(cust.instance.trkorr, testRc, `Test import of customizing`, cust.instance.lastImportMessage, context.ignoreImportErrors);
+                    await assertImport(cust.instance.trkorr, testRc, `Test import of customizing`, cust.instance.lastImportMessage, { ignore: context.ignoreImportErrors, test: true, transLogFolder: context.transLogFolder });
                 }
             });
         }

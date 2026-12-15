@@ -82,3 +82,5 @@ export * from "./CWBNTSTAT";
 export * from "./CWBPRSTAT";
 export * from "./CWBNTVERS";
 export * from "./ZTRM_INSTALLTR_TYPE";
+export * from "./MANDT";
+export * from "./CCCORACTIV";

@@ -1,13 +1,29 @@
 import axios, { AxiosInstance, AxiosResponse, CreateAxiosDefaults } from "axios";
 import { inspect } from "util";
 import { Logger } from "trm-commons";
-import { parse as htmlParser } from 'node-html-parser';
 import { randomUUID } from "crypto";
 import { summarizeForLog, summarizeUrlForLog } from "./summarizeForLog";
 import { getSessionId } from "./session";
 
 export const AXIOS_SESSION_HEADER = 'X-TRM-SESSION-ID';
 export const AXIOS_INTERNAL_HEADER = 'X-TRM-REQUEST-ID';
+
+const HTML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+function getHtmlTitle(html: string): string | undefined {
+    const match = /<title[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html);
+    if (!match) {
+        return undefined;
+    }
+    const title = match[1].replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, code: string) => {
+        if (code[0] === '#') {
+            const n = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+            try { return String.fromCodePoint(n); } catch (e) { return entity; }
+        }
+        return HTML_ENTITIES[code.toLowerCase()] ?? entity;
+    }).trim();
+    return title || undefined;
+}
 
 export type AxiosCtx = 'RegistryV2' | 'RestServer';
 
@@ -65,11 +81,7 @@ export function getAxiosInstance(config: CreateAxiosDefaults<any>, sCtx: AxiosCt
                     sError = error.response.data.message;
                 } else if (typeof (error.response.data) === 'string') {
                     if (error.response.data[0] === '<') {
-                        try {
-                            sError = htmlParser(error.response.data).querySelector('title').innerText;
-                        } catch (e) {
-                            sError = error.response.data;
-                        }
+                        sError = getHtmlTitle(error.response.data) || error.response.data;
                     } else {
                         sError = error.response.data;
                     }

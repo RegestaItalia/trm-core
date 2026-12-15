@@ -6,7 +6,7 @@ import { RegistryType } from "../../registry";
 import { TrmPackage } from "../../trmPackage";
 import { setLandscapeTarget } from "../commons/prompts";
 import { getNestedPackages, withoutNestedDirtyEntries } from "./uninstallNestedPackages";
-import { getInstalledObjectsLocks, logDirtyEntries, logObjectsLocks, withoutOwnTrmTransports } from "../commons/utils";
+import { dirtyEntriesDetails, getInstalledObjectsLocks, logDirtyEntries, logObjectsLocks, withoutOwnTrmTransports } from "../commons/utils";
 
 /**
  * Workflow step that finds the installed package and initializes rollback state.
@@ -109,7 +109,8 @@ export const init: Step<UninstallWorkflowContext> = {
                 message: `Continue with uninstall?`,
                 type: 'confirm',
                 default: false,
-                name: 'ignoreDirty'
+                name: 'ignoreDirty',
+                details: dirtyEntriesDetails(reason, dirtyEntries)
             });
             if (!ignoreDirty) {
                 throw new Error(`Uninstall aborted. ${reason}.`);

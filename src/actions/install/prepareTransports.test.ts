@@ -24,10 +24,17 @@ jest.mock('../../transport', () => {
     };
 });
 
+jest.mock('../../transport/ImportLogs', () => ({
+    ...jest.requireActual('../../transport/ImportLogs'),
+    assertImport: jest.fn(jest.requireActual('../../transport/ImportLogs').assertImport)
+}));
+
 import execute, { Step } from '@simonegaffurini/sammarksworkflow';
 import { Inquirer, Logger } from 'trm-commons';
 import { SystemConnector } from '../../systemConnector';
 import { Transport } from '../../transport';
+import { TransportExportStalledError } from '../../transport/TransportExportStalledError';
+import { assertImport } from '../../transport/ImportLogs';
 import { prepareDevc } from './prepareDevc';
 import { prepareTadir } from './prepareTadir';
 import { prepareLang } from './prepareLang';
@@ -134,6 +141,20 @@ describe('install prepare transport rollback', () => {
             await runFailure(kind, step, point);
         });
 
+        test('a stalled dummy export (left in "release started" status) is dequeued, not deleted, and the stall is reported', async () => {
+            const ctx = context(registryTransport);
+            dummy.release.mockRejectedValue(new TransportExportStalledError(dummy.trkorr, 'TST', 'EXPORT PREPARATION', 'MAIN EXPORT', 600000, '/usr/sap/trans/log/TSTE900001.TST'));
+            dummy.canBeDeleted.mockResolvedValue(false);
+
+            await expect(execute('test', [step], ctx)).rejects.toThrow(`Export of transport ${dummy.trkorr} stalled`);
+
+            const tracked = kind === 'cust' ? ctx.revert.createdTransports.cust[0] : ctx.revert.createdTransports[kind];
+            expect(tracked).toBe(dummy);
+            expect(dummy.delete).not.toHaveBeenCalled();
+            expect(SystemConnector.deleteTmsTransport).toHaveBeenCalledWith(dummy.trkorr, 'TST');
+            expect(Transport.upload).not.toHaveBeenCalled();
+        });
+
         test('download failure is tolerated but later failure still deletes the tracked dummy', async () => {
             dummy.download.mockRejectedValue(new Error('download failed'));
             registryTransport.mockRejectedValue(new Error('registry failed'));
@@ -156,6 +177,18 @@ describe('install prepare transport rollback', () => {
             expect(dummy.delete).not.toHaveBeenCalled();
             expect(Transport.upload).not.toHaveBeenCalled();
             expect(SystemConnector.deleteTmsTransport).toHaveBeenCalledWith(dummy.trkorr, 'TST');
+        });
+
+        test('a failed test import reads its test import log before the dummy is cleaned, with the log folder', async () => {
+            const ctx = context(registryTransport) as any;
+            ctx.transLogFolder = '/logs';
+            incoming.import.mockResolvedValue(8);
+            (assertImport as jest.Mock).mockRejectedValueOnce(new Error('test import failed with logs'));
+
+            await expect(execute('test', [step], ctx)).rejects.toThrow('test import failed with logs');
+
+            expect(assertImport).toHaveBeenCalledWith('DEVK900001', 8, expect.stringMatching(/^Test import of /), undefined, { ignore: undefined, test: true, transLogFolder: '/logs' });
+            expect((assertImport as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(dummy.delete.mock.invocationCallOrder[0]);
         });
 
         test('a backend without trmServer7 uploads the transport but has no test import', async () => {

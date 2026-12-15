@@ -70,6 +70,16 @@ describe('FileSystem embedded transports', () => {
         }
     });
 
+    test('packs only the transports, the transport index and the manifest', () => {
+        const names = new AdmZip.default(binary).getEntries().map(entry => entry.entryName).sort();
+        const index = JSON.parse(new AdmZip.default(binary).readAsText(TRANSPORT_INDEX_FILE));
+        expect(names).toEqual([
+            ...index.map((item: any) => `dist/${item.trkorr}`),
+            'manifest.json',
+            TRANSPORT_INDEX_FILE
+        ].sort());
+    });
+
     test('discovers LANG and CUST offline from the embedded index', async () => {
         const transports = (await new FileSystem(file).getPackage('offline', '1.0.0')).transports;
         expect(transports.some(item => item.type === 'LANG')).toBe(true);
