@@ -1,4 +1,4 @@
-import { AuthenticationType, BatchCompareResponse, MessageType, Namespace, Package, PackageInfo, PackageManifest, Ping, Readme, Search, SearchRequest, WhoAmI } from "trm-registry-types";
+import { AuthenticationType, BatchCompareResponse, MessageType, License, Namespace, Package, PackageInfo, PackageManifest, Ping, Readme, Search, SearchRequest, WhoAmI } from "trm-registry-types";
 import { AbstractRegistry } from "./AbstractRegistry";
 import { RegistryType } from "./RegistryType";
 import { TrmArtifact, TrmPackage } from "../trmPackage";
@@ -284,6 +284,7 @@ export class FileSystem implements AbstractRegistry {
 
     public async getPackageInfo(fullName: string, version: string = 'latest'): Promise<PackageInfo> {
         const manifest = await this.getNavigationManifest(fullName, version);
+        const artifact = await this.getArtifact();
         const releaseDate = this.getReleaseDate();
         return {
             name: manifest.name,
@@ -303,7 +304,9 @@ export class FileSystem implements AbstractRegistry {
             yanked_versions: [],
             dist_tags: { latest: manifest.version },
             dependencies: (manifest.dependencies || []).map(d => ({ name: d.name, version: d.version })),
-            has_namespace: !!manifest.namespace?.ns
+            has_namespace: !!manifest.namespace?.ns,
+            has_license_text: artifact.getLicense() !== null,
+            has_notice_text: artifact.getNotice() !== null
         };
     }
 
@@ -311,6 +314,12 @@ export class FileSystem implements AbstractRegistry {
         const manifest = await this.getNavigationManifest(fullName, version);
         // .trm artifacts don't embed a README
         return { name: manifest.name, version: manifest.version, readme: null };
+    }
+
+    public async getLicense(fullName: string, version: string = 'latest'): Promise<License> {
+        const manifest = await this.getNavigationManifest(fullName, version);
+        const artifact = await this.getArtifact();
+        return { name: manifest.name, version: manifest.version, license_text: artifact.getLicense(), notice_text: artifact.getNotice() };
     }
 
     public async getManifest(fullName: string, version: string = 'latest'): Promise<PackageManifest> {

@@ -8,6 +8,14 @@ Legend
 + : added
 - : removed
 
+2026-12-16 v11.6.0
+-------------------
++ artifact: optional LICENSE and NOTICE files, to redistribute a project with its original license text (plain text, up to 1 MB each)
++ publish publishData.licenseText and noticeText: content of the two files. When not set they are asked if the package has a license, and carried over from the previous release if its license is the same; an unreadable previous release stops the publish
++ TrmArtifact.getLicense, getNotice; TrmArtifact.create license and notice
++ AbstractRegistry.getLicense: license texts of a release (optional registry feature `license`)
+! trm-registry-types 5.3.0
+
 2026-12-15 v11.5.0
 -------------------
 * publish: manifest values and customizing transports are carried over from the release installed on the system, instead of the registry `latest` (was: publishing a prerelease dropped values only set in the installed prerelease, like its post activities). `latest` is still used when the package isn't installed from that registry, or with a warning when the installed version can't be read

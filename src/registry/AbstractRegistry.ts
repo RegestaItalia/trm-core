@@ -1,4 +1,4 @@
-import { BatchCompareRequest, BatchCompareResponse, Deprecate, DistTagAdd, DistTagRm, Namespace, Package, PackageInfo, PackageManifest, Ping, Readme, Search, SearchRequest, TelemetryRequest, WhoAmI } from "trm-registry-types";
+import { BatchCompareRequest, BatchCompareResponse, Deprecate, DistTagAdd, DistTagRm, License, Namespace, Package, PackageInfo, PackageManifest, Ping, Readme, Search, SearchRequest, TelemetryRequest, WhoAmI } from "trm-registry-types";
 import { RegistryType } from "./RegistryType";
 import { TrmArtifact } from "../trmPackage";
 import { BinaryTransport } from "../transport";
@@ -63,6 +63,8 @@ export abstract class AbstractRegistry {
     abstract getPackageInfo: (fullName: string, version?: string) => Promise<PackageInfo>;
     /** README of a package release (`readme` is `null` when the release has none). */
     abstract getReadme: (fullName: string, version?: string) => Promise<Readme>;
+    /** License texts of a package release (each is `null` when the release has none). */
+    abstract getLicense: (fullName: string, version?: string) => Promise<License>;
     /** Complete manifest of a package release. */
     abstract getManifest: (fullName: string, version?: string) => Promise<PackageManifest>;
     /** Namespace shipped by a package release; not found when the release has no namespace. */

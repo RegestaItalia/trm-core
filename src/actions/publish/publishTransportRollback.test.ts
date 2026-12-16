@@ -318,6 +318,7 @@ describe('publish transport rollback chain', () => {
 
     test('dropped carried-over customizing is not sent to the registry as retained', async () => {
         const ctx = droppedCustomizingContext();
+        ctx.rawInput.publishData.licenseText = 'MIT License';
         jest.spyOn(TrmArtifact, 'create').mockResolvedValue({ binary: Buffer.from('artifact') } as any);
         const { setCustomizingTransports } = await import('./setCustomizingTransports');
         const { publishToRegistry } = await import('./publishToRegistry');
@@ -327,6 +328,7 @@ describe('publish transport rollback chain', () => {
         expect(ctx.output.trmPackage.publish).toHaveBeenCalledWith(expect.objectContaining({
             retainedCustomizing: ['TSTK900021']
         }));
+        expect(TrmArtifact.create).toHaveBeenCalledWith(expect.objectContaining({ license: 'MIT License', notice: undefined }));
     });
 
     test('unknown carried-over customizing to drop fails before any transport is generated', async () => {

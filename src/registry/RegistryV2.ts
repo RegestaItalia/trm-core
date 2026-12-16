@@ -1,7 +1,7 @@
 import { RegistryType } from "./RegistryType";
 import normalizeUrl from "@esm2cjs/normalize-url";
 import { AxiosError, AxiosHeaders, AxiosInstance, CreateAxiosDefaults } from "axios";
-import { AuthOAuth2, AuthenticationType, BatchCompareRequest, BatchCompareResponse, Deprecate, DistTagAdd, DistTagRm, Namespace, OAuth2Data, Package, PackageInfo, PackageManifest, Ping, Publish, Readme, Search, SearchRequest, TelemetryRequest, TransportDownload, WhoAmI } from "trm-registry-types";
+import { AuthOAuth2, AuthenticationType, BatchCompareRequest, BatchCompareResponse, Deprecate, DistTagAdd, DistTagRm, License, Namespace, OAuth2Data, Package, PackageInfo, PackageManifest, Ping, Publish, Readme, Search, SearchRequest, TelemetryRequest, TransportDownload, WhoAmI } from "trm-registry-types";
 import { TrmArtifact } from "../trmPackage/TrmArtifact";
 import * as FormData from "form-data";
 import { Logger, Inquirer } from "trm-commons";
@@ -860,6 +860,12 @@ export class RegistryV2 implements AbstractRegistry {
     public async getReadme(fullName: string, version: string = 'latest'): Promise<Readme> {
         return this.packageNavigationRequest<Readme>('readme', fullName, version, 'Package README request',
             data => typeof data?.name === 'string' && (typeof data?.readme === 'string' || data?.readme === null));
+    }
+
+    public async getLicense(fullName: string, version: string = 'latest'): Promise<License> {
+        const isText = (value: any) => typeof value === 'string' || value === null;
+        return this.packageNavigationRequest<License>('license', fullName, version, 'Package license request',
+            data => typeof data?.name === 'string' && isText(data?.license_text) && isText(data?.notice_text));
     }
 
     public async getManifest(fullName: string, version: string = 'latest'): Promise<PackageManifest> {

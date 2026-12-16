@@ -2,6 +2,7 @@ import { Step } from "@simonegaffurini/sammarksworkflow";
 import { PublishWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
+import { ARTIFACT_LICENSE_FILE, ARTIFACT_NOTICE_FILE } from "../../trmPackage";
 
 /**
  * Last step of a simulated publish (`contextData.simulate`), run instead of the steps that create transports and
@@ -35,6 +36,13 @@ export const simulatePublish: Step<PublishWorkflowContext> = {
         const dependencies = manifest.dependencies || [];
         if (dependencies.length > 0) {
             lines.push(`- depend on ${dependencies.map(o => `${o.name} ${o.version}`).join(', ')}`);
+        }
+        const licenseFiles = [
+            ...(publishData.licenseText?.trim() ? [ARTIFACT_LICENSE_FILE] : []),
+            ...(publishData.noticeText?.trim() ? [ARTIFACT_NOTICE_FILE] : [])
+        ];
+        if (licenseFiles.length > 0) {
+            lines.push(`- ship the ${licenseFiles.join(' and ')} file${licenseFiles.length > 1 ? 's' : ''} in the artifact`);
         }
         lines.push(`- publish ${manifest.private ? 'private ' : ''}release ${manifest.version} to ${packageData.registry.name}${packageData.tags.length > 0 ? ` with tags ${packageData.tags.join(', ')}` : ''}`);
         Logger.info(lines.join('\n'));

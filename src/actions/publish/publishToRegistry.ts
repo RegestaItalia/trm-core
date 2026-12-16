@@ -19,7 +19,9 @@ export const publishToRegistry: Step<PublishWorkflowContext> = {
         Logger.loading(`Creating TRM package...`);
         context.output.trmArtifact = await TrmArtifact.create({
             transports: context.runtime.aggregatedTransports,
-            manifest: new Manifest(context.runtime.manifest)
+            manifest: new Manifest(context.runtime.manifest),
+            license: context.rawInput.publishData.licenseText,
+            notice: context.rawInput.publishData.noticeText
         });
         
         //2- publish to registry
