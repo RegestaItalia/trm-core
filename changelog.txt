@@ -8,6 +8,10 @@ Legend
 + : added
 - : removed
 
+2026-12-18 v11.5.1
+-------------------
+* install/uninstall: an RFC call of the SAP package API that gets no answer (e.g. a receive timeout while it still runs on the system) is a real error, no longer taken for an unsupported package API (was: a timeout creating the staging package tried another one, then went on without backing up the installed objects and imported the new release)
+
 2026-12-15 v11.5.0
 -------------------
 * publish: manifest values and customizing transports are carried over from the release installed on the system, instead of the registry `latest` (was: publishing a prerelease dropped values only set in the installed prerelease, like its post activities). `latest` is still used when the package isn't installed from that registry, or with a warning when the installed version can't be read

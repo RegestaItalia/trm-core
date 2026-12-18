@@ -1,6 +1,14 @@
 import { Logger } from 'trm-commons';
-import { ClientError } from '../../../client';
-import { addManualStep, isPackageApiUnsupported, isStagingPackageUnavailable } from './packageApiFallback';
+import { ClientError, RFCClientError } from '../../../client';
+import { addManualStep, isPackageApiUnsupported, isRfcCommunicationFailure, isStagingPackageUnavailable } from './packageApiFallback';
+
+/** What RFCClient throws when the call gets no answer: the RFC library error, no ABAP message. */
+const rfcTimeout = (resource = '/ATRM/CREATE_PACKAGE') => new RFCClientError(undefined, { no: 'undefined', class: undefined, v1: undefined, v2: undefined, v3: undefined, v4: undefined },
+    Object.assign(new Error('NI receive timed out after 30000 ms'), { name: 'RfcLibError', group: 1, code: 1, codeString: 'RFC_COMMUNICATION_FAILURE' }), 'NI receive timed out after 30000 ms', resource);
+
+/** What RFCClient throws for an ABAP exception raised without a message. */
+const rfcWithoutMessage = () => new RFCClientError('GENERIC', { no: '000', class: '', v1: '', v2: '', v3: '', v4: '' },
+    Object.assign(new Error('Type:E Number:000'), { name: 'ABAPError', abapMsgClass: '', abapMsgNumber: '000' }), 'Type:E Number:000', '/ATRM/CREATE_PACKAGE');
 
 beforeEach(() => {
     jest.spyOn(Logger, 'log').mockImplementation(() => undefined as never);
@@ -38,9 +46,29 @@ describe('isPackageApiUnsupported', () => {
         ['a connection error', new ClientError('ZNO_CONN', null, 'Connection lost', '/ATRM/CREATE_PACKAGE')],
         ['another API without a message', new ClientError('TRM_RFC_EXCEPTION', { class: '', no: '000' }, 'failed', '/ATRM/TADIR_INTERFACE')],
         ['an exception another REST API does not catch', new ClientError('METHOD_CALL_EXCEPTION', { class: 'SS', no: '133' }, 'failed', '/tadir_interface')],
-        ['a plain error', new Error('DYN_CALL_PARAM_NOT_FOUND')]
+        ['a plain error', new Error('DYN_CALL_PARAM_NOT_FOUND')],
+        // the call may still be running on the system (e.g. stopped in the debugger)
+        ['an RFC receive timeout', rfcTimeout()]
     ])('%s is a real error', (_label, error) => {
         expect(isPackageApiUnsupported(error)).toBe(false);
+    });
+
+    test('an ABAP exception without a message over RFC is unsupported', () => {
+        expect(isPackageApiUnsupported(rfcWithoutMessage())).toBe(true);
+    });
+});
+
+describe('isRfcCommunicationFailure', () => {
+    test('an RFC call without an answer', () => {
+        expect(isRfcCommunicationFailure(rfcTimeout())).toBe(true);
+    });
+
+    test.each([
+        ['an ABAP exception', rfcWithoutMessage()],
+        ['a client error without the RFC error', new ClientError('TRM_RFC_EXCEPTION', { class: '', no: '000' }, 'failed', '/ATRM/CREATE_PACKAGE')],
+        ['a plain error', new Error('NI receive timed out after 30000 ms')]
+    ])('%s is not', (_label, error) => {
+        expect(isRfcCommunicationFailure(error)).toBe(false);
     });
 });
 
@@ -57,7 +85,8 @@ describe('isStagingPackageUnavailable', () => {
     test.each([
         ['TK 599 from another API', new ClientError('TRM_RFC_EXCEPTION', { class: 'TK', no: '599' }, 'failed', '/ATRM/TADIR_INTERFACE')],
         ['another message creating the package', new ClientError('TRM_RFC_EXCEPTION', { class: 'PAK', no: '012' }, 'No authorization', '/ATRM/CREATE_PACKAGE')],
-        ['a plain error', new Error('No task for editing objects can be determined')]
+        ['a plain error', new Error('No task for editing objects can be determined')],
+        ['an RFC receive timeout creating the package', rfcTimeout()]
     ])('%s is a real error', (_label, error) => {
         expect(isStagingPackageUnavailable(error)).toBe(false);
     });

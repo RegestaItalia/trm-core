@@ -22,7 +22,7 @@ import { dequeueTransport, protectBackupTransport } from "./importQueue";
 import { addObjectsResiliently } from "./transportObjects";
 import { lacksTrmBackendApis, TrmBackendApis } from "./trmBackend";
 import { continueWithoutCustomizing } from "./clientTransports";
-import { addManualStep, isPackageApiUnsupported, isStagingPackageUnavailable, logPackageApiUnsupported, StagingUnavailableError } from "./packageApiFallback";
+import { addManualStep, isPackageApiUnsupported, isRfcCommunicationFailure, isStagingPackageUnavailable, logPackageApiUnsupported, StagingUnavailableError } from "./packageApiFallback";
 
 type CleanupObject = Pick<E071, 'pgmid' | 'object' | 'objName'>;
 
@@ -824,6 +824,10 @@ export async function getStagingPackage(context: Pick<PackageCleanupContext, 're
         try {
             devclass = await createStagingPackage(context, key, transportLayer);
         } catch (error) {
+            // no answer from the system: the call may still be running there, so nothing else is tried
+            if (isRfcCommunicationFailure(error)) {
+                throw error;
+            }
             // the namespace may refuse new packages (e.g. no valid license): stage in a customer package
             Logger.log(`Could not create a staging package in namespace ${key}: ${error instanceof Error ? error.message : String(error)}`, true);
         }

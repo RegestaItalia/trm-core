@@ -59,10 +59,14 @@ import {
 } from './packageCleanup';
 import { isBackupTransport } from './importQueue';
 import { deletePlannedTemporaryPackages } from './packageCleanup';
-import { ClientError } from '../../../client';
+import { ClientError, RFCClientError } from '../../../client';
 
 /** The SAP package API can't run on the release (e.g. SAP_BASIS 702 without I_SUPPRESS_DIALOG). */
 const unsupported = () => new ClientError('DYN_CALL_PARAM_NOT_FOUND', { class: '', no: '000' }, '', '/ATRM/CREATE_PACKAGE');
+
+/** An RFC call without an answer: it may still be running on the system (e.g. stopped in the debugger). */
+const rfcTimeout = () => new RFCClientError(undefined, { no: 'undefined', class: undefined, v1: undefined, v2: undefined, v3: undefined, v4: undefined },
+    Object.assign(new Error('NI receive timed out after 30000 ms'), { name: 'RfcLibError', codeString: 'RFC_COMMUNICATION_FAILURE' }), 'NI receive timed out after 30000 ms', '/ATRM/CREATE_PACKAGE');
 
 const MockTransport = Transport as any;
 
@@ -628,6 +632,39 @@ describe('backupInstalledPackage when the SAP package API is unsupported', () =>
         await expect(backupInstalledPackage(ctx, plan({ needsStaging: true, backupObjects: [obj('PROG', 'ZOLD')], excludeObjects: [] }), [], { packageName: 'pkg', version: '1.0.0' }))
             .rejects.toThrow('Unauthorized');
 
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+        expect(Transport.createToc).not.toHaveBeenCalled();
+        expect(ctx.runtime.cleanupKeptLocal).toBeUndefined();
+    });
+
+    test('an RFC timeout creating the customer staging package stops before anything is moved or kept, and the package stays tracked', async () => {
+        system({ $ROOT: [obj('PROG', 'ZOLD')] });
+        (SystemConnector.createPackage as jest.Mock).mockRejectedValue(rfcTimeout());
+        const ctx = context([]);
+
+        await expect(backupInstalledPackage(ctx, plan({ needsStaging: true, backupObjects: [obj('PROG', 'ZOLD')], excludeObjects: [] }), [], { packageName: 'pkg', version: '1.0.0' }))
+            .rejects.toThrow('NI receive timed out after 30000 ms');
+
+        expect(SystemConnector.createPackage).toHaveBeenCalledTimes(1);
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+        expect(Transport.createToc).not.toHaveBeenCalled();
+        expect(ctx.runtime.cleanupKeptLocal).toBeUndefined();
+        expect(ctx.runtime.manualSteps).toBeUndefined();
+        // the call may still create it on the system: the revert deletes it if it's there
+        expect(ctx.revert.stagingPackages).toEqual([expect.stringMatching(/^ZTRM_DELE_/)]);
+    });
+
+    test('an RFC timeout creating the namespace staging package stops without trying a customer package', async () => {
+        system({ $ROOT: [obj('PROG', '/NS/OLD')] });
+        (SystemConnector.getNamespace as jest.Mock).mockResolvedValue({ trnspacet: { namespace: '/NS/' } });
+        (SystemConnector.createPackage as jest.Mock).mockRejectedValue(rfcTimeout());
+        const ctx = context([]);
+
+        await expect(backupInstalledPackage(ctx, plan({ needsStaging: true, backupObjects: [obj('PROG', '/NS/OLD')], excludeObjects: [] }), [], { packageName: 'pkg', version: '1.0.0' }))
+            .rejects.toThrow('NI receive timed out after 30000 ms');
+
+        expect(SystemConnector.createPackage).toHaveBeenCalledTimes(1);
+        expect(SystemConnector.createPackage).toHaveBeenCalledWith(expect.objectContaining({ devclass: expect.stringMatching(/^\/NS\/TRMD_/) }));
         expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
         expect(Transport.createToc).not.toHaveBeenCalled();
         expect(ctx.runtime.cleanupKeptLocal).toBeUndefined();
