@@ -11,6 +11,7 @@ const info = {
     dependencies: [], has_namespace: true
 };
 const readme = { name: '@org/pkg', version: '1.0.0', readme: null };
+const license = { name: '@org/pkg', version: '1.0.0', license_text: 'MIT License', notice_text: null };
 const manifest = { name: '@org/pkg', version: '1.0.0', manifest: { name: '@org/pkg', version: '1.0.0', postActivities: [] } };
 const namespace = { namespace: '/ABC/', descriptions: [{ language: 'E', description: 'ABC', owner: 'Me' }] };
 
@@ -62,6 +63,7 @@ describe('registry navigation', () => {
     test.each([
         ['getPackageInfo', 'info', info],
         ['getReadme', 'readme', readme],
+        ['getLicense', 'license', license],
         ['getManifest', 'manifest', manifest],
         ['getNamespace', 'namespace', namespace]
     ] as const)('%s reads /package/%s/{package} for scoped and unscoped packages', async (method, route, body) => {

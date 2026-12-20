@@ -47,7 +47,7 @@ describe("simulate-publish", () => {
         const ctx: any = {
             rawInput: {
                 packageData: { devclass: 'ZROOT', tags: ['beta'], registry: { name: 'public' } },
-                publishData: { noLanguageTransport: true, noCustomizingTransports: false }
+                publishData: { noLanguageTransport: true, noCustomizingTransports: false, licenseText: 'MIT License', noticeText: 'Notice' }
             },
             runtime: {
                 manifest: { name: 'pkg', version: '1.1.0', private: true, dependencies: [{ name: 'dep', version: '^1.0.0' }] },
@@ -63,6 +63,7 @@ describe("simulate-publish", () => {
         expect(log).toContain('generate and release transports DEVC, TADIR, CUST (DEVK1) on DEV, then remove them from its import queue');
         expect(log).toContain('include 3 objects of SAP package ZROOT');
         expect(log).toContain('carry over customizing OLDK1');
+        expect(log).toContain('ship the LICENSE and NOTICE files in the artifact');
         expect(log).toContain('depend on dep ^1.0.0');
         expect(log).toContain('publish private release 1.1.0 to public with tags beta');
         expect(ctx.output.simulated).toBe(true);

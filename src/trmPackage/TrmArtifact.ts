@@ -10,6 +10,24 @@ import { createHash } from "crypto";
 const DIST_FOLDER = 'dist';
 export const TRANSPORT_INDEX_FILE = 'transport_index.json';
 
+/** Optional license text shipped in the artifact. */
+export const ARTIFACT_LICENSE_FILE = 'LICENSE';
+/** Optional attribution notices (e.g. Apache-2.0 NOTICE, licenses of third-party code) shipped in the artifact. */
+export const ARTIFACT_NOTICE_FILE = 'NOTICE';
+/** Maximum size of each license file accepted by the registry. */
+export const LICENSE_FILE_MAX_BYTES = 1024 * 1024;
+
+/** Returns `true` if `text` can be shipped as a license file, otherwise an error message. Blank is valid: no file. */
+export function checkLicenseFile(name: string, text?: string): true | string {
+    if (Buffer.byteLength(text || '', 'utf8') > LICENSE_FILE_MAX_BYTES) {
+        return `${name} file is too large (maximum size: ${LICENSE_FILE_MAX_BYTES / (1024 * 1024)} MB)`;
+    }
+    if ((text || '').includes('\0')) {
+        return `${name} file must be plain text`;
+    }
+    return true;
+}
+
 export type TransportIndexEntry = {
     trkorr: TRKORR,
     type: TrmTransportIdentifier,
@@ -50,6 +68,22 @@ export class TrmArtifact {
             }
         }
         return this._manifest;
+    }
+
+    /** Content of the LICENSE file, `null` when the artifact has none. */
+    public getLicense(): string | null {
+        return this.getRootText(ARTIFACT_LICENSE_FILE);
+    }
+
+    /** Content of the NOTICE file, `null` when the artifact has none. */
+    public getNotice(): string | null {
+        return this.getRootText(ARTIFACT_NOTICE_FILE);
+    }
+
+    private getRootText(name: string): string | null {
+        const entry = this._zip.getEntries().find(o => o.entryName === name && !o.isDirectory);
+        const text = entry ? entry.getData().toString('utf8') : '';
+        return text.trim() ? text : null;
     }
 
     public replaceManifest(oManifest: Manifest) {
@@ -146,7 +180,11 @@ export class TrmArtifact {
     public static async create(data: {
         transports: Transport[],
         manifest: Manifest,
-        distFolder?: string
+        distFolder?: string,
+        /** Content of the LICENSE file, stored as is; blank for none. */
+        license?: string,
+        /** Content of the NOTICE file, stored as is; blank for none. */
+        notice?: string
     }): Promise<TrmArtifact> {
         Logger.log(`Generating artifact with transports ${JSON.stringify(data.transports.map(o => o.trkorr))}`, true);
         const artifact = new AdmZip.default();
@@ -221,6 +259,18 @@ export class TrmArtifact {
             const sapEntriesBuffer = Buffer.from(JSON.stringify(oSapEntries, null, 2), 'utf8');
             Logger.log(`Adding sap_entries.json`, true);
             artifact.addFile(`sap_entries.json`, sapEntriesBuffer, `sap_entries`);
+        }
+
+        for (const [name, text] of [[ARTIFACT_LICENSE_FILE, data.license], [ARTIFACT_NOTICE_FILE, data.notice]]) {
+            if (!text?.trim()) {
+                continue;
+            }
+            const check = checkLicenseFile(name, text);
+            if (check !== true) {
+                throw new Error(check);
+            }
+            Logger.log(`Adding ${name}`, true);
+            artifact.addFile(name, Buffer.from(text, 'utf8'));
         }
 
         return new TrmArtifact(

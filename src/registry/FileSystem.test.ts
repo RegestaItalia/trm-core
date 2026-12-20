@@ -143,10 +143,10 @@ describe('FileSystem navigation', () => {
     let directory: string;
     let file: string;
 
-    async function write(extra: Record<string, unknown>) {
+    async function write(extra: Record<string, unknown>, licenseFiles: { license?: string, notice?: string } = {}) {
         const value: any = { name: '@org/offline', version: '1.2.0', description: 'Offline Tools', keywords: ['abap', 'tools'], sapEntries: {}, ...extra };
         const manifest = { setDistFolder: (folder: string) => { value.distFolder = folder; }, get: () => value, getJSON: () => JSON.stringify(value) } as any;
-        writeFileSync(file, (await TrmArtifact.create({ transports: [transport(TrmTransportIdentifier.TADIR, 1)], manifest })).binary);
+        writeFileSync(file, (await TrmArtifact.create({ transports: [transport(TrmTransportIdentifier.TADIR, 1)], manifest, ...licenseFiles })).binary);
     }
 
     beforeEach(() => {
@@ -176,6 +176,17 @@ describe('FileSystem navigation', () => {
         });
         await expect(registry.getReadme('@org/offline')).resolves.toEqual({ name: '@org/offline', version: '1.2.0', readme: null });
         await expect(registry.getManifest('@org/offline')).resolves.toMatchObject({ name: '@org/offline', version: '1.2.0', manifest: { description: 'Offline Tools' } });
+    });
+
+    test('license texts come from the artifact files', async () => {
+        await write({ license: 'MIT' });
+        await expect(new FileSystem(file).getLicense('@org/offline')).resolves.toEqual({ name: '@org/offline', version: '1.2.0', license_text: null, notice_text: null });
+        await expect(new FileSystem(file).getPackageInfo('@org/offline')).resolves.toMatchObject({ has_license_text: false, has_notice_text: false });
+
+        const license = 'MIT License\r\n\r\nCopyright (c) 2014 José\r\n';
+        await write({ license: 'MIT' }, { license, notice: ' ' });
+        await expect(new FileSystem(file).getLicense('@org/offline')).resolves.toEqual({ name: '@org/offline', version: '1.2.0', license_text: license, notice_text: null });
+        await expect(new FileSystem(file).getPackageInfo('@org/offline')).resolves.toMatchObject({ has_license_text: true, has_notice_text: false });
     });
 
     test('namespace maps the manifest namespace, or is not found', async () => {

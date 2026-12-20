@@ -11,6 +11,7 @@ import { init } from "./init";
 import { findDependencies } from "./findDependencies";
 import { setCustomizingTransports } from "./setCustomizingTransports";
 import { setManifestValues } from "./setManifestValues";
+import { setLicenseFiles } from "./setLicenseFiles";
 import { setOptionalReleaseData } from "./setOptionalPublishData";
 import { Transport } from "../../transport";
 import { generateDevcTransport } from "./generateDevcTransport";
@@ -151,6 +152,20 @@ export interface PublishActionInput {
         changelog?: string,
 
         /**
+         * Content of the LICENSE file shipped in the artifact (plain text, up to 1 MB), stored as is: use it to
+         * redistribute a project with its original license. When omitted, the one of the previous release is
+         * carried over if the license didn't change (as for `keepLatestReleaseManifestValues`), and it may be
+         * prompted if the package has a license. An empty string ships no file.
+         */
+        licenseText?: string,
+
+        /**
+         * Content of the NOTICE file shipped in the artifact: attribution notices and licenses of third-party
+         * code. Same rules as `licenseText`.
+         */
+        noticeText?: string,
+
+        /**
          * Exclude all customizing transports from this release.
          */
         noCustomizingTransports?: boolean,
@@ -286,6 +301,7 @@ export async function publish(inputData: PublishActionInput): Promise<PublishAct
         findDependencies,
         setCustomizingTransports,
         setManifestValues,
+        setLicenseFiles,
         setOptionalReleaseData,
         lockResources
     ];
