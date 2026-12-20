@@ -31,16 +31,33 @@ function errorTexts(error: any): string[] {
 }
 
 /**
+ * Whether `error` is an RFC call that never got an answer from ABAP: a communication failure, e.g. a receive
+ * timeout (`NI receive timed out after 30000 ms`) while the call still runs on the system, or a dropped
+ * connection. The RFC client keeps no ABAP message for it, so it would otherwise look like an exception raised
+ * without one. An ABAP failure (exception, runtime error, message) always carries a message number.
+ */
+export function isRfcCommunicationFailure(error: unknown): boolean {
+    const rfcError = (error as any)?.rfcError;
+    if (!(error instanceof ClientError) || !rfcError || typeof rfcError !== 'object') {
+        return false;
+    }
+    return rfcError.name !== 'ABAPError' && rfcError.abapMsgNumber === undefined;
+}
+
+/**
  * Whether `error`, thrown by a package API call, means the package API doesn't work on this release:
  * - a missing parameter or a dialog sent in background (also in the body of a REST dump);
  * - an exception trm-server doesn't catch, over REST (`METHOD_CALL_EXCEPTION`);
  * - an error without a message (`Type:E Number:000`): the old `CL_PACKAGE` raises without one.
  *
- * Anything else (authorizations, messages with text, connection errors) is a real error.
+ * Anything else (authorizations, messages with text, connection errors, RFC timeouts) is a real error.
  */
 export function isPackageApiUnsupported(error: unknown): boolean {
     const resource = errorResource(error);
     if (!PACKAGE_API_RESOURCES.some(o => resource === o || resource.endsWith(o))) {
+        return false;
+    }
+    if (isRfcCommunicationFailure(error)) {
         return false;
     }
     if (errorTexts(error).some(text => UNSUPPORTED_FAILURES.some(failure => text.includes(failure)))) {
