@@ -7,7 +7,7 @@ import { TransportImportError } from "../../transport/TransportImportError";
 import { logIgnoredImportError, withImportLogs } from "../../transport/ImportLogs";
 import { ImportTelemetry, InstallWorkflowContext } from ".";
 import { RegistryDeletionTransportUnavailableError } from "../../registry";
-import { addManualStep, addObjectsResiliently, applySuperpackage, deletePlannedTemporaryPackages, getMissingTrmBackendApis, getStagingPackage, getStagingTransportLayer, isPackageApiUnsupported, lacksTrmBackendApis, logPackageApiUnsupported, releaseDeletionTransport, resetImportedTableBuffers, resetImportedTableBuffersInRollback, restoreCleanupBackups, restoreTadirAssignments, TRM_FIXED_TADIR_TRANSPORTS, TrmBackendApis } from "../commons/utils";
+import { addManualStep, addObjectsResiliently, applySuperpackage, deletePlannedTemporaryPackages, getMissingTrmBackendApis, getStagingPackage, getStagingTransportLayer, isPackageApiUnsupported, lacksTrmBackendApis, logPackageApiUnsupported, releaseDeletionTransport, resetImportedTableBuffers, resetImportedTableBuffersInRollback, restoreCleanupBackups, restoreTadirAssignments, TRM_FIXED_TADIR_TRANSPORTS, TrmBackendApis, withPackageRequestCleanup } from "../commons/utils";
 import { cleanupDeletions } from "./prepareDeletion";
 import { getPackageNamespace } from "../../commons";
 import { findExistingObjects } from "./checkTransports";
@@ -600,7 +600,7 @@ export const importBatch: Step<InstallWorkflowContext> = {
                 Logger.log(`Running TDEVC interface for devclass ${tdevc.devclass} -> transport layer ${transportLayer}`, true);
                 // The package and its objects are imported: a missing layer is fixed by hand, not by a rollback
                 try {
-                    await SystemConnector.setPackageTransportLayer(tdevc.devclass, transportLayer);
+                    await withPackageRequestCleanup(tdevc.devclass, () => SystemConnector.setPackageTransportLayer(tdevc.devclass, transportLayer));
                 } catch (error) {
                     if (isPackageApiUnsupported(error)) {
                         logPackageApiUnsupported(`Transport layer of ${tdevc.devclass}`, error);

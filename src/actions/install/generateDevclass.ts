@@ -5,7 +5,7 @@ import { getPackageHierarchy, getParentFromHierarchy, packageDataFromTdevc } fro
 import type { DEVCLASS, SCOMPKDTLN, TDEVC } from "../../client";
 import { SystemConnector } from "../../systemConnector";
 import { stopWarning } from "../stopWarning";
-import { addManualStep, applySuperpackage, hasSuperpackage, isPackageApiUnsupported, logObjectsLocks, logPackageApiUnsupported } from "../commons/utils";
+import { addManualStep, applySuperpackage, hasSuperpackage, isPackageApiUnsupported, logObjectsLocks, logPackageApiUnsupported, withPackageRequestCleanup } from "../commons/utils";
 
 function describePackage(data: SCOMPKDTLN): string {
     return [
@@ -148,7 +148,7 @@ export const generateDevclass: Step<InstallWorkflowContext> = {
                     dlvunit
                 });
                 try {
-                    await SystemConnector.createPackage(packageData);
+                    await withPackageRequestCleanup(devclass, () => SystemConnector.createPackage(packageData));
                 } catch (error) {
                     if (!isPackageApiUnsupported(error)) {
                         throw error;

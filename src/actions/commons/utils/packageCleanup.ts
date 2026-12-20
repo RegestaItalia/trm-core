@@ -22,6 +22,7 @@ import { dequeueTransport, protectBackupTransport } from "./importQueue";
 import { addObjectsResiliently } from "./transportObjects";
 import { lacksTrmBackendApis, TrmBackendApis } from "./trmBackend";
 import { continueWithoutCustomizing } from "./clientTransports";
+import { withPackageRequestCleanup } from "./packageRequests";
 import { addManualStep, isPackageApiUnsupported, isRfcCommunicationFailure, isStagingPackageUnavailable, logPackageApiUnsupported, StagingUnavailableError } from "./packageApiFallback";
 
 type CleanupObject = Pick<E071, 'pgmid' | 'object' | 'objName'>;
@@ -410,10 +411,46 @@ export async function deleteTemporaryCleanupPackages(
 }
 
 /**
+ * Deletes a staging package, or a namespace imported for one, with its own deletion transport. The transport
+ * doesn't stay in the import queue: one whose deletion failed still has the exported object, and importing the
+ * queue would create it again.
+ */
+async function deleteStagedObject(context: PackageCleanupContext, object: CleanupObject): Promise<void> {
+    const transport = await Transport.createToc({
+        text: trmTransportDescription(context.rawInput.packageData.name, context.runtime.update.manifest.get().version, 'DELE'),
+        target: SystemConnector.getDest()
+    });
+    try {
+        await transport.addObjects([object], false);
+        await releaseDeletionTransport(transport, context.rawInput.packageData.registry, context, false);
+    } catch (error) {
+        try {
+            if (await transport.canBeDeleted()) {
+                await transport.delete();
+            } else {
+                await dequeueTransport(transport.trkorr, 'deletion');
+            }
+        } catch (deleteError) {
+            Logger.warning(`Could not delete transport ${transport.trkorr}, or remove it from ${SystemConnector.getDest()} import queue: ${String(deleteError)}`, { important: true });
+        }
+        throw error;
+    }
+    try {
+        await dequeueTransport(transport.trkorr, 'deletion');
+    } catch (error) {
+        // tp can refuse to remove an imported request: its entry is inert
+        Logger.log(`Transport ${transport.trkorr} left in ${SystemConnector.getDest()} import queue, already imported: ${String(error)}`, true);
+    }
+}
+
+/**
  * Deletes the staging packages created by the cleanup, once their objects were assigned back.
  * Every package is attempted; the first failure is thrown afterwards.
  */
-export async function deleteCleanupStagingPackages(context: PackageCleanupContext): Promise<void> {
+export async function deleteCleanupStagingPackages(context: PackageCleanupContext, options: {
+    /** Keep the namespaces imported for the staging: objects that couldn't be staged still use them. */
+    keepNamespaces?: boolean
+} = {}): Promise<void> {
     let firstError: unknown;
     for (const devclass of context.revert.stagingPackages || []) {
         try {
@@ -425,30 +462,14 @@ export async function deleteCleanupStagingPackages(context: PackageCleanupContex
                 throw new Error(`SAP package ${devclass} still contains ${objects.length} objects: manual cleanup is necessary.`);
             }
             Logger.loading(`Deleting package ${devclass}...`, true);
-            const transport = await Transport.createToc({
-                text: trmTransportDescription(context.rawInput.packageData.name, context.runtime.update.manifest.get().version, 'DELE'),
-                target: SystemConnector.getDest()
-            });
-            try {
-                await transport.addObjects([{ pgmid: 'R3TR', object: 'DEVC', objName: devclass }], false);
-                await releaseDeletionTransport(transport, context.rawInput.packageData.registry, context, false);
-            } catch (error) {
-                try {
-                    if (await transport.canBeDeleted()) {
-                        await transport.delete();
-                    }
-                } catch (deleteError) {
-                    Logger.warning(`Could not delete transport ${transport.trkorr}: ${String(deleteError)}`, { important: true });
-                }
-                throw error;
-            }
+            await deleteStagedObject(context, { pgmid: 'R3TR', object: 'DEVC', objName: devclass });
         } catch (error) {
             Logger.warning(`Could not delete SAP package ${devclass}, manual cleanup might be necessary.`, { important: true });
             firstError ||= error;
         }
     }
     // Namespaces imported for the staging go once no package uses them.
-    for (const namespace of context.revert.temporaryNamespaces || []) {
+    for (const namespace of options.keepNamespaces ? [] : context.revert.temporaryNamespaces || []) {
         try {
             if (!(await SystemConnector.getNamespace(namespace))) {
                 continue;
@@ -458,23 +479,7 @@ export async function deleteCleanupStagingPackages(context: PackageCleanupContex
                 throw new Error(`Namespace ${namespace} is still used by SAP packages ${packages.map(o => o.devclass).join(', ')}.`);
             }
             Logger.loading(`Deleting namespace ${namespace}...`, true);
-            const transport = await Transport.createToc({
-                text: trmTransportDescription(context.rawInput.packageData.name, context.runtime.update.manifest.get().version, 'DELE'),
-                target: SystemConnector.getDest()
-            });
-            try {
-                await transport.addObjects([{ pgmid: 'R3TR', object: 'NSPC', objName: namespace }], false);
-                await releaseDeletionTransport(transport, context.rawInput.packageData.registry, context, false);
-            } catch (error) {
-                try {
-                    if (await transport.canBeDeleted()) {
-                        await transport.delete();
-                    }
-                } catch (deleteError) {
-                    Logger.warning(`Could not delete transport ${transport.trkorr}: ${String(deleteError)}`, { important: true });
-                }
-                throw error;
-            }
+            await deleteStagedObject(context, { pgmid: 'R3TR', object: 'NSPC', objName: namespace });
         } catch (error) {
             Logger.warning(`Could not delete namespace ${namespace}, imported for the cleanup: manual cleanup might be necessary.`, { important: true });
             firstError ||= error;
@@ -493,7 +498,7 @@ async function restoreCleanupPackages(context: PackageCleanupContext): Promise<v
             if (await SystemConnector.getDevclass(pkg.devclass)) {
                 continue;
             }
-            await SystemConnector.createPackage({
+            await withPackageRequestCleanup(pkg.devclass, () => SystemConnector.createPackage({
                 ...packageDataFromTdevc(pkg, {
                     devclass: pkg.devclass,
                     ctext: pkg.ctext || '',
@@ -503,7 +508,7 @@ async function restoreCleanupPackages(context: PackageCleanupContext): Promise<v
                 }),
                 parentcl: pkg.parentcl,
                 tpclass: pkg.tpclass
-            });
+            }));
         } catch (error) {
             if (isPackageApiUnsupported(error)) {
                 logPackageApiUnsupported(`Recreate SAP package ${pkg.devclass}`, error);
@@ -760,7 +765,7 @@ export async function createStagingPackage(context: Pick<PackageCleanupContext, 
     context.revert.stagingPackages ||= [];
     context.revert.stagingPackages.push(stagingDevclass);
     try {
-        await SystemConnector.createPackage({
+        await withPackageRequestCleanup(stagingDevclass, () => SystemConnector.createPackage({
             devclass: stagingDevclass,
             ctext: 'TRM upgrade cleanup',
             as4user: SystemConnector.getLogonUser(),
@@ -769,7 +774,7 @@ export async function createStagingPackage(context: Pick<PackageCleanupContext, 
             // The package immediately receives transported objects. Some systems do not infer
             // change recording from the transport layer when CREATE_PACKAGE is called directly.
             korrflag: 'X'
-        });
+        }));
     } catch (error) {
         // not created: nothing to delete, and no staging package to list in the deletion preview
         if (isStagingPackageUnavailable(error) && !(await SystemConnector.getDevclass(stagingDevclass).catch(() => true))) {

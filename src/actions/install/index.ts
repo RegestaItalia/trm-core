@@ -33,6 +33,7 @@ import { releaseLandscapeTransport } from "./releaseLandscapeTransport";
 import { planUpdateCleanup } from "./planUpdateCleanup";
 import { prepareBackup } from "./prepareBackup";
 import { importUpdateDeletion, prepareDeletion } from "./prepareDeletion";
+import { deleteStagingPackages } from "./deleteStagingPackages";
 import { checkDependants } from "./checkDependants";
 import { executeRetainedWorkflow } from "../commons/utils";
 import { ActionLockScope, releaseLogged, withLockRelease, packageLockResource, resolveInstallPackage, isTrmBackendPackage, getMissingTrmBackendApis, lacksTrmBackendApis, TrmBackendApis, CleanupPlan, PackageCleanupRevert, logActionSummary, failureState } from "../commons/utils";
@@ -487,7 +488,8 @@ const installWorkflow = [
         generateLandscapeTransport,
         executePostActivities,
         updatePackageData,
-        releaseLandscapeTransport
+        releaseLandscapeTransport,
+        deleteStagingPackages
 ];
 
 // Every step until the cleanup plan only reads the system and asks questions, except generate-devclass

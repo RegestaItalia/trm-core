@@ -1,6 +1,7 @@
 import { Logger } from "trm-commons";
 import type { DEVCLASS } from "../../../client";
 import { SystemConnector } from "../../../systemConnector";
+import { withPackageRequestCleanup } from "./packageRequests";
 
 function normalize(devclass?: string): string {
     return `${devclass || ''}`.trim().toUpperCase();
@@ -39,8 +40,8 @@ export async function applySuperpackage(devclass: DEVCLASS, superpackage?: DEVCL
         return;
     }
     if (normalize(superpackage)) {
-        await SystemConnector.setPackageSuperpackage(devclass, superpackage);
+        await withPackageRequestCleanup(devclass, () => SystemConnector.setPackageSuperpackage(devclass, superpackage));
     } else {
-        await SystemConnector.clearPackageSuperpackage(devclass);
+        await withPackageRequestCleanup(devclass, () => SystemConnector.clearPackageSuperpackage(devclass));
     }
 }

@@ -15,6 +15,9 @@ Legend
 + TrmArtifact.getLicense, getNotice; TrmArtifact.create license and notice
 + AbstractRegistry.getLicense: license texts of a release (optional registry feature `license`)
 ! trm-registry-types 5.3.0
+* install/uninstall: the temporary workbench requests ("TRM package ...") trm-server leaves behind when saving a package ends in a runtime error (e.g. DYNPRO_SEND_IN_BACKGROUND on sap_basis 700) are deleted; one that can't be deleted is a warning
+* install: upgrading or overwriting a package installed in local ($) packages deletes the staging package of its backup also when there are no objects to delete (was: an empty ZTRM_DELE_... package was left on the system). A failed deletion is a warning
+* install/uninstall: the transport deleting a staging package is taken out of the import queue; if the deletion failed, importing the queue would have created the package again
 * install/uninstall: an RFC call of the SAP package API that gets no answer (e.g. a receive timeout while it still runs on the system) is a real error, no longer taken for an unsupported package API (was: a timeout creating the staging package tried another one, then went on without backing up the installed objects and imported the new release)
 * REST: a call waits for the backend's answer however long it runs, as over RFC (was: every call failed after 30 seconds, e.g. releasing a large transport on a slow system, and a post activity after 60 seconds). Only reaching the system is time-limited, with the same bounds as RFC: 5 seconds to open the connection, 3 seconds for the connection check
 ! REST: the connection check pings the system (GET /, 3 seconds) like STFC_CONNECTION over RFC, so a system that stopped answering is reported before a call that would wait for it (was: it only returned whether the connection had been opened)
