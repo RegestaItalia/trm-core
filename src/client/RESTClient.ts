@@ -20,6 +20,10 @@ import { Agent as HttpsAgent } from "https";
 import { getErrorMessage } from "../commons/getErrorMessage";
 
 const AXIOS_CTX = "RestServer";
+// Same bounds as RFCClient: only reaching the system is time-limited. A call waits for its answer however long
+// the backend runs (e.g. releasing a large transport on a slow system), as an RFC call does.
+const connectionCheckTimeoutMs = 3000;
+const openTimeoutMs = 5000;
 
 export class RESTClient implements IClient {
     public async acquireActionLocks(keys: ActionLockKey[], ownerToken: string, actionName: string): Promise<void> {
@@ -92,7 +96,7 @@ export class RESTClient implements IClient {
                 username: this._login.user,
                 password: this._login.passwd
             },
-            timeout: 30000, //default timeout
+            // no default timeout: a call waits for its answer, like an RFC call
             httpsAgent: new HttpsAgent({
                 rejectUnauthorized: false
             })
@@ -104,7 +108,7 @@ export class RESTClient implements IClient {
             var response: AxiosResponse<any, any>;
             try {
                 response = await this._axiosInstance.get('/', {
-                    timeout: 5000
+                    timeout: openTimeoutMs
                 });
             } catch (e) {
                 throw new RESTClientError("ZNO_CONN", null, e, getErrorMessage(e), "/");
@@ -174,8 +178,26 @@ export class RESTClient implements IClient {
         }
     }
 
+    /**
+     * Pings the backend, like RFCClient's STFC_CONNECTION: a system that stopped answering is reported within
+     * {@link connectionCheckTimeoutMs}, before a call that would wait for it without a limit.
+     */
     public async checkConnection(): Promise<boolean> {
-        return this._connected;
+        if (!this._connected) {
+            return false;
+        }
+        var response: AxiosResponse<any, any>;
+        try {
+            response = await this._axiosInstance.get('/', {
+                timeout: connectionCheckTimeoutMs
+            });
+        } catch (e) {
+            throw new RESTClientError("ZNO_CONN", null, e, getErrorMessage(e), "/");
+        }
+        if (response.status !== 200) {
+            throw new RESTClientError("ZNO_CONN", null, null, `Couldn't reach ${this.endpoint}!`, "/");
+        }
+        return true;
     }
 
     public async getMessage(data: SapMessage): Promise<string> {
@@ -697,9 +719,7 @@ export class RESTClient implements IClient {
         const formData = new FormData.default();
         formData.append('data', data, 'data');
         formData.append('pre', pre ? 'X' : '');
-        const result = (await this._axiosInstance.post('/execute_post_activity', formData, {
-            timeout: 60000
-        })).data;
+        const result = (await this._axiosInstance.post('/execute_post_activity', formData)).data;
         return {
             messages: result.messages,
             execute: result.execute === 'X'
