@@ -11,7 +11,7 @@
 | Regesta S.p.A.                                  | [https://www.regestaitalia.eu/](https://www.regestaitalia.eu/) |
 | Clarex S.r.l.                                   | [https://www.clarex.it/](https://www.clarex.it/)               |
 
-[trm-core](https://www.npmjs.com/package/trm-core) is the server-side component of TRM.
+[trm-core](https://www.npmjs.com/package/trm-core) is the core library of TRM, used by its clients.
 
 🚚 **TRM (Transport Request Manager)** is an open-source package manager for SAP ABAP that publishes, installs, updates, and uninstalls versioned software through CTS transports.
 
@@ -20,6 +20,21 @@
 </p>
 
 TRM introduces **package-based software delivery** to the SAP ecosystem, bringing with it semantic versioning, dependency management, and automated deployment activities.
+
+# Architecture Overview
+
+`trm-core` is the library behind the **TRM Client**: it implements the publish, install, and uninstall workflows, and handles the communication with registries and SAP systems.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/RegestaItalia/trm-docs/main/docs/assets/architecture.svg" alt="TRM architecture: the TRM Client connects to a registry (trmregistry.com or custom) over HTTPS and to trm-server on the SAP system through RFC, REST (trm-rest) or a custom plugin">
+</p>
+
+In the diagram, `trm-core` runs inside the **TRM Client**, on the local machine or CI runner. It reaches the SAP system through a **System Connector**: RFC and REST connectors are built in, and plugins can add other connection types, such as [SAP BTP destinations](https://docs.trmregistry.com/client/btp_destination/).
+
+- [**trm-server**](https://github.com/RegestaItalia/trm-server): Collection of APIs installed on source and target systems
+- [**trm-rest**](https://github.com/RegestaItalia/trm-rest): REST wrapper of trm-server, required only for REST connections
+- [**trm-client**](https://github.com/RegestaItalia/trm-client): Command-line interface built on `trm-core`
+- [**Registry**](https://trmregistry.com/): Where package releases are published and downloaded from, either the public registry or a custom one
 
 # Requirements
 
