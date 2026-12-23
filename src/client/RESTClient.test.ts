@@ -192,3 +192,71 @@ describe('RESTClient system info', () => {
         expect(get.mock.calls.map(c => c[0])).toEqual(['/get_dest']);
     });
 });
+
+describe('RESTClient timeouts, same as RFCClient', () => {
+    const login = { user: 'USER', passwd: 'secret', client: '100', lang: 'EN' } as any;
+
+    it('sets no default timeout: a call waits for its answer, like an RFC call', () => {
+        const instance = new RESTClient('https://system.example.test/trm', 'NONE', login, 'E');
+
+        expect((instance as any)._axiosInstance.defaults.timeout ?? 0).toBe(0);
+    });
+
+    it('runs a post activity without a timeout', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const post = jest.fn().mockResolvedValue({ data: { messages: [], execute: 'X' } });
+        (client as any)._axiosInstance = { post };
+
+        await client.executePostActivity(Buffer.from('data'), true);
+
+        expect(post).toHaveBeenCalledTimes(1);
+        expect(post.mock.calls[0]).toHaveLength(2);
+    });
+
+    it('releases a transport without a timeout unless one is given', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const post = jest.fn().mockResolvedValue({ data: {} });
+        (client as any)._axiosInstance = { post };
+
+        await client.releaseTrkorr('DEVK900001', false);
+        await client.releaseTrkorr('DEVK900001', false, 120);
+
+        expect(post.mock.calls[0][2]).toBeUndefined();
+        expect(post.mock.calls[1][2]).toEqual({ timeout: 120000 });
+    });
+
+    function connected(get: jest.Mock) {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        (client as any)._axiosInstance = { get };
+        (client as any)._connected = true;
+        client.endpoint = 'https://system.example.test/trm';
+        return client;
+    }
+
+    it('checks the connection with a 3 second ping, like STFC_CONNECTION over RFC', async () => {
+        const get = jest.fn().mockResolvedValue({ status: 200 });
+
+        await expect(connected(get).checkConnection()).resolves.toBe(true);
+
+        expect(get).toHaveBeenCalledWith('/', { timeout: 3000 });
+    });
+
+    it('fails the connection check of a system that stopped answering', async () => {
+        const get = jest.fn().mockRejectedValue(Object.assign(new Error('timeout of 3000ms exceeded'), { code: 'ECONNABORTED' }));
+
+        const error = await connected(get).checkConnection().catch(e => e);
+
+        expect(error).toBeInstanceOf(RESTClientError);
+        expect(error.exceptionType).toBe('ZNO_CONN');
+        expect(error.message).toContain('timeout of 3000ms exceeded');
+    });
+
+    it('reports a client that never connected without calling the system', async () => {
+        const client = Object.create(RESTClient.prototype) as RESTClient;
+        const get = jest.fn();
+        (client as any)._axiosInstance = { get };
+
+        await expect(client.checkConnection()).resolves.toBe(false);
+        expect(get).not.toHaveBeenCalled();
+    });
+});

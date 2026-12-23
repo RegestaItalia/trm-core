@@ -54,15 +54,19 @@ import { SystemConnector } from '../../../systemConnector';
 import { Transport } from '../../../transport';
 import { RegistryDeletionTransportUnavailableError, RegistryType } from '../../../registry';
 import {
-    backupInstalledPackage, CleanupPlan, generateCleanupDeletions, PackageCleanupTarget, planInstalledPackageCleanup,
+    backupInstalledPackage, CleanupPlan, deleteCleanupStagingPackages, generateCleanupDeletions, PackageCleanupTarget, planInstalledPackageCleanup,
     restoreCleanupBackups, restoreTadirAssignments, revertCleanupDeletions
 } from './packageCleanup';
 import { isBackupTransport } from './importQueue';
 import { deletePlannedTemporaryPackages } from './packageCleanup';
-import { ClientError } from '../../../client';
+import { ClientError, RFCClientError } from '../../../client';
 
 /** The SAP package API can't run on the release (e.g. SAP_BASIS 702 without I_SUPPRESS_DIALOG). */
 const unsupported = () => new ClientError('DYN_CALL_PARAM_NOT_FOUND', { class: '', no: '000' }, '', '/ATRM/CREATE_PACKAGE');
+
+/** An RFC call without an answer: it may still be running on the system (e.g. stopped in the debugger). */
+const rfcTimeout = () => new RFCClientError(undefined, { no: 'undefined', class: undefined, v1: undefined, v2: undefined, v3: undefined, v4: undefined },
+    Object.assign(new Error('NI receive timed out after 30000 ms'), { name: 'RfcLibError', codeString: 'RFC_COMMUNICATION_FAILURE' }), 'NI receive timed out after 30000 ms', '/ATRM/CREATE_PACKAGE');
 
 const MockTransport = Transport as any;
 
@@ -620,6 +624,34 @@ describe('backupInstalledPackage when the SAP package API is unsupported', () =>
         ]);
     });
 
+    test('the temporary request left behind by a dump creating the staging package is deleted', async () => {
+        system({ $ROOT: [obj('PROG', 'ZOLD')] });
+        (SystemConnector.createPackage as jest.Mock).mockRejectedValue(new ClientError('DYNPRO_SEND_IN_BACKGROUND', { class: '', no: '000' }, 'Screen output without connection to user.', '/ATRM/CREATE_PACKAGE'));
+        const readTable = SystemConnector.readTable as jest.Mock;
+        const defaultRead = readTable.getMockImplementation();
+        readTable.mockImplementation(async (table: string, fields: any, where: string) => {
+            switch (table) {
+                case 'E07T':
+                    return /^AS4TEXT EQ 'TRM package ZTRM_DELE_[0-9A-F]{16}'$/.test(where) ? [{ trkorr: 'TSTKTMP' }] : [];
+                case 'E070':
+                    return where.startsWith("TRKORR EQ 'TSTKTMP'") ? [{ trkorr: 'TSTKTMP' }] : [];
+                case 'E071':
+                    return [];
+                default:
+                    return defaultRead(table, fields, where);
+            }
+        });
+        const ctx = context([]);
+        try {
+            await backupInstalledPackage(ctx, plan({ needsStaging: true, backupObjects: [obj('PROG', 'ZOLD')], excludeObjects: [] }), [], { packageName: 'pkg', version: '1.0.0' });
+        } finally {
+            readTable.mockImplementation(defaultRead);
+        }
+
+        expect(Logger.log).toHaveBeenCalledWith(expect.stringContaining('Deleted temporary request TSTKTMP'), true);
+        expect(keys(ctx.runtime.cleanupKeptLocal)).toEqual(['PROG ZOLD']);
+    });
+
     test('a real error creating the staging package still fails before anything is moved', async () => {
         system({ $ROOT: [obj('PROG', 'ZOLD')] });
         (SystemConnector.createPackage as jest.Mock).mockRejectedValue(new ClientError('TRM_RFC_UNAUTHORIZED', { class: 'ZTRM', no: '002' }, 'Unauthorized', '/ATRM/CREATE_PACKAGE'));
@@ -628,6 +660,39 @@ describe('backupInstalledPackage when the SAP package API is unsupported', () =>
         await expect(backupInstalledPackage(ctx, plan({ needsStaging: true, backupObjects: [obj('PROG', 'ZOLD')], excludeObjects: [] }), [], { packageName: 'pkg', version: '1.0.0' }))
             .rejects.toThrow('Unauthorized');
 
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+        expect(Transport.createToc).not.toHaveBeenCalled();
+        expect(ctx.runtime.cleanupKeptLocal).toBeUndefined();
+    });
+
+    test('an RFC timeout creating the customer staging package stops before anything is moved or kept, and the package stays tracked', async () => {
+        system({ $ROOT: [obj('PROG', 'ZOLD')] });
+        (SystemConnector.createPackage as jest.Mock).mockRejectedValue(rfcTimeout());
+        const ctx = context([]);
+
+        await expect(backupInstalledPackage(ctx, plan({ needsStaging: true, backupObjects: [obj('PROG', 'ZOLD')], excludeObjects: [] }), [], { packageName: 'pkg', version: '1.0.0' }))
+            .rejects.toThrow('NI receive timed out after 30000 ms');
+
+        expect(SystemConnector.createPackage).toHaveBeenCalledTimes(1);
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+        expect(Transport.createToc).not.toHaveBeenCalled();
+        expect(ctx.runtime.cleanupKeptLocal).toBeUndefined();
+        expect(ctx.runtime.manualSteps).toBeUndefined();
+        // the call may still create it on the system: the revert deletes it if it's there
+        expect(ctx.revert.stagingPackages).toEqual([expect.stringMatching(/^ZTRM_DELE_/)]);
+    });
+
+    test('an RFC timeout creating the namespace staging package stops without trying a customer package', async () => {
+        system({ $ROOT: [obj('PROG', '/NS/OLD')] });
+        (SystemConnector.getNamespace as jest.Mock).mockResolvedValue({ trnspacet: { namespace: '/NS/' } });
+        (SystemConnector.createPackage as jest.Mock).mockRejectedValue(rfcTimeout());
+        const ctx = context([]);
+
+        await expect(backupInstalledPackage(ctx, plan({ needsStaging: true, backupObjects: [obj('PROG', '/NS/OLD')], excludeObjects: [] }), [], { packageName: 'pkg', version: '1.0.0' }))
+            .rejects.toThrow('NI receive timed out after 30000 ms');
+
+        expect(SystemConnector.createPackage).toHaveBeenCalledTimes(1);
+        expect(SystemConnector.createPackage).toHaveBeenCalledWith(expect.objectContaining({ devclass: expect.stringMatching(/^\/NS\/TRMD_/) }));
         expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
         expect(Transport.createToc).not.toHaveBeenCalled();
         expect(ctx.runtime.cleanupKeptLocal).toBeUndefined();
@@ -903,5 +968,82 @@ describe('restoreTadirAssignments', () => {
 
         expect(SystemConnector.tadirInterface).toHaveBeenCalledTimes(1);
         expect(SystemConnector.tadirInterface).toHaveBeenCalledWith(expect.objectContaining({ objName: 'ZMOVED', devclass: 'ZCUSTOMER', srcsystem: 'DEV' }));
+    });
+});
+
+describe('deleteCleanupStagingPackages', () => {
+    const STAGING = 'ZTRM_DELE_1';
+
+    function staged(registryDelete: jest.Mock) {
+        const ctx = context([]);
+        ctx.rawInput.packageData.registry.delete = registryDelete;
+        ctx.revert.stagingPackages = [STAGING];
+        const toc = new MockTransport('TSTKDEL1');
+        const deletion = new MockTransport('TSTKDEL1');
+        (Transport.createToc as jest.Mock).mockReset().mockResolvedValue(toc);
+        (Transport.upload as jest.Mock).mockReset().mockResolvedValue(deletion);
+        (SystemConnector.deleteTmsTransport as jest.Mock).mockReset().mockResolvedValue(undefined);
+        (SystemConnector.getDevclass as jest.Mock).mockReset().mockResolvedValue({ devclass: STAGING });
+        system({});
+        return { ctx, toc, deletion };
+    }
+
+    beforeEach(() => {
+        for (const method of ['loading', 'log', 'warning', 'success', 'error'] as const) {
+            jest.spyOn(Logger, method).mockImplementation(() => undefined as never);
+        }
+    });
+
+    const generated = () => jest.fn().mockResolvedValue({ binaries: { header: Buffer.from('h'), data: Buffer.from('d') } });
+
+    test('deletes the empty package and takes its transport out of the queue', async () => {
+        const { ctx, toc, deletion } = staged(generated());
+
+        await deleteCleanupStagingPackages(ctx);
+
+        expect(toc.addObjects).toHaveBeenCalledWith([{ pgmid: 'R3TR', object: 'DEVC', objName: STAGING }], false);
+        expect(deletion.import).toHaveBeenLastCalledWith(false);
+        expect(SystemConnector.deleteTmsTransport).toHaveBeenCalledWith('TSTKDEL1', 'TST');
+    });
+
+    test('a transport tp refuses to take out of the queue after its import is not a failure', async () => {
+        const { ctx } = staged(generated());
+        (SystemConnector.deleteTmsTransport as jest.Mock).mockRejectedValue(new Error('0203'));
+
+        await expect(deleteCleanupStagingPackages(ctx)).resolves.toBeUndefined();
+        expect(Logger.warning).not.toHaveBeenCalled();
+    });
+
+    test('a deletion that fails after the release leaves nothing importable in the queue', async () => {
+        const { ctx, toc, deletion } = staged(jest.fn().mockRejectedValue(new Error('registry down')));
+
+        await expect(deleteCleanupStagingPackages(ctx)).rejects.toThrow('registry down');
+
+        expect(deletion.import).not.toHaveBeenCalled();
+        expect(toc.delete).not.toHaveBeenCalled();
+        expect(SystemConnector.deleteTmsTransport).toHaveBeenCalledWith('TSTKDEL1', 'TST');
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining(STAGING), { important: true });
+    });
+
+    test('a package that still has objects, or is already deleted, is left alone', async () => {
+        const { ctx } = staged(generated());
+        system({ [STAGING]: [obj('PROG', 'ZLEFT')] });
+        await expect(deleteCleanupStagingPackages(ctx)).rejects.toThrow('still contains 1 objects');
+
+        (SystemConnector.getDevclass as jest.Mock).mockResolvedValue(undefined);
+        await deleteCleanupStagingPackages(ctx);
+
+        expect(Transport.createToc).not.toHaveBeenCalled();
+    });
+
+    test('namespaces are kept on request', async () => {
+        const { ctx } = staged(generated());
+        ctx.revert.stagingPackages = [];
+        ctx.revert.temporaryNamespaces = ['/NS/'];
+        (SystemConnector.getNamespace as jest.Mock).mockReset();
+
+        await deleteCleanupStagingPackages(ctx, { keepNamespaces: true });
+
+        expect(SystemConnector.getNamespace).not.toHaveBeenCalled();
     });
 });

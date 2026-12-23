@@ -1,5 +1,5 @@
 /** Registry navigation features that a registry may not implement. */
-export type RegistryFeature = 'search' | 'info' | 'readme' | 'manifest' | 'namespace' | (string & {});
+export type RegistryFeature = 'search' | 'info' | 'readme' | 'license' | 'manifest' | 'namespace' | (string & {});
 
 /**
  * The registry does not implement an optional feature (e.g. package search or navigation):

@@ -20,7 +20,7 @@ import { addNamespace } from "./addNamespace";
 const MUTATING_STEPS = [
     'generate-devclass', 'prepare-backup', 'prepare-devc', 'prepare-tadir', 'prepare-lang', 'prepare-cust',
     'prepare-deletion', 'import-batch', 'import-update-deletion', 'generate-landscape-transport', 'execute-post-activities',
-    'update-package-data', 'release-landscape-transport'
+    'update-package-data', 'release-landscape-transport', 'delete-staging-packages'
 ];
 
 function stepNames(mock: jest.Mock): string[] {

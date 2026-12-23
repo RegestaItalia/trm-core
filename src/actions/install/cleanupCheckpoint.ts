@@ -2,7 +2,7 @@ import { Step } from "@simonegaffurini/sammarksworkflow";
 import { InstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
 import { SystemConnector } from "../../systemConnector";
-import { applySuperpackage, isPackageApiUnsupported, logPackageApiUnsupported } from "../commons/utils";
+import { applySuperpackage, isPackageApiUnsupported, logPackageApiUnsupported, withPackageRequestCleanup } from "../commons/utils";
 import { deleteImportedEntries } from "./importBatch";
 
 /** A restore the SAP package API can't run on this release is left to do by hand: it's not a rollback failure. */
@@ -43,7 +43,7 @@ export const cleanupCheckpoint: Step<InstallWorkflowContext> = {
         let firstError: unknown;
         for (const layer of context.revert.packageTransportLayers || []) {
             try {
-                await SystemConnector.setPackageTransportLayer(layer.devclass, layer.transportLayer);
+                await withPackageRequestCleanup(layer.devclass, () => SystemConnector.setPackageTransportLayer(layer.devclass, layer.transportLayer));
             } catch (error) {
                 if (!warnUnsupported(error, `Transport layer of ${layer.devclass}`, `Set transport layer ${layer.transportLayer || '(none)'} on SAP package ${layer.devclass} in SE21`)) {
                     firstError ||= error;

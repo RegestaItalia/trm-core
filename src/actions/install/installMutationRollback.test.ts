@@ -238,7 +238,8 @@ describe('install mutation checkpoints', () => {
         expect(workflow.indexOf('prepareDeletion')).toBe(workflow.indexOf('importBatch') - 1);
         // the install is recorded before the landscape transport is released, last: a failed release doesn't undo it
         expect(workflow.indexOf('updatePackageData')).toBeLessThan(workflow.indexOf('releaseLandscapeTransport'));
-        expect(workflow.indexOf('releaseLandscapeTransport')).toBe(workflow.length - 1);
+        // only the staging cleanup follows: it never fails the install (see deleteStagingPackages.test.ts)
+        expect(workflow.slice(-2)).toEqual(['releaseLandscapeTransport', 'deleteStagingPackages']);
     });
 
     test.each(['add-namespace', 'generate-devclass'])('a failure in %s cleans up the parent before the dependencies are rolled back', async failingStep => {
