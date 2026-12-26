@@ -10,10 +10,63 @@ async function getTree(devclass: DEVCLASS): Promise<DEVCLASS[]> {
     return [devclass, ...(await SystemConnector.getSubpackages(devclass)).map(o => o.devclass)];
 }
 
+/** SAP packages the installation being updated already has: they can always be used again. */
+async function getOwnDevclasses(context: InstallWorkflowContext): Promise<Set<DEVCLASS>> {
+    if (!context.runtime.update) {
+        return new Set();
+    }
+    const root = context.runtime.update.getDevclass();
+    return new Set([
+        ...(root ? await getTree(root) : []),
+        ...(context.runtime.previousInstallPackages || []).map(o => o.installDevclass)
+    ].map(o => o.trim().toUpperCase()));
+}
+
+/**
+ * Checks that an install package doesn't already hold something else: an uninstall or an update would delete it
+ * with the TRM package. An empty package (e.g. created in advance) can be used. With `checks.noExistingObjects`
+ * a package that isn't empty is only a warning; `$TMP` is never allowed.
+ *
+ * @param releaseDevclasses Every install package of the release, `undefined` while they are being chosen:
+ * subpackages can't be judged yet.
+ */
+async function checkExistingDevclass(context: InstallWorkflowContext, devclass: DEVCLASS, ownDevclasses: Set<DEVCLASS>, releaseDevclasses?: DEVCLASS[]): Promise<true | string> {
+    //trm-server and trm-rest can already be there, installed with abapGit
+    if (ownDevclasses.has(devclass) || context.runtime.isTrmServer || context.runtime.isTrmRest) {
+        return true;
+    }
+    if (devclass === '$TMP') {
+        return `ABAP package $TMP can't be used to install: choose another package.`;
+    }
+    if (!(await SystemConnector.getDevclass(devclass))) {
+        return true;
+    }
+    let content: string;
+    const objects = (await SystemConnector.getDevclassObjects(devclass, false)).filter(o => !(o.pgmid === 'R3TR' && o.object === 'DEVC'));
+    if (objects.length > 0) {
+        content = `${objects.length} ${objects.length === 1 ? 'object' : 'objects'}`;
+    } else if (releaseDevclasses) {
+        const other = (await SystemConnector.getSubpackages(devclass)).map(o => o.devclass.trim().toUpperCase())
+            .find(o => !releaseDevclasses.includes(o) && !ownDevclasses.has(o));
+        content = other && `subpackage ${other}`;
+    }
+    if (!content) {
+        return true;
+    }
+    if (context.rawInput.installData.checks?.noExistingObjects) {
+        //the prompt validates while typing: only the final choice is logged
+        if (releaseDevclasses) {
+            Logger.warning(`ABAP package ${devclass} already exists on target system and is not empty (${content}).`, { important: true });
+        }
+        return true;
+    }
+    return `ABAP package ${devclass} already exists and is not empty (${content}): choose another package, or install without object check (expert mode).`;
+}
+
 /**
  * Validates one install package name chosen by the user, so the prompt can ask again: it must be
  * outside the SAP packages of the other installed TRM packages and, when it exists, contain none of
- * their root packages. check-install-devclass repeats the check on the final choice.
+ * their root packages and no objects. check-install-devclass repeats the check on the final choice.
  */
 export async function validateInstallDevclass(context: InstallWorkflowContext, devclass: DEVCLASS): Promise<true | string> {
     const systemPackages = context.rawInput.contextData.systemPackages || [];
@@ -30,7 +83,7 @@ export async function validateInstallDevclass(context: InstallWorkflowContext, d
             }
         }
     }
-    return true;
+    return await checkExistingDevclass(context, devclass, await getOwnDevclasses(context));
 }
 
 /**
@@ -42,6 +95,8 @@ export async function validateInstallDevclass(context: InstallWorkflowContext, d
  * 2- reject install packages inside one of those trees
  *
  * 3- reject existing install packages that contain another TRM package
+ *
+ * 4- reject $TMP and existing install packages that are not empty
  *
  * On update, the package's own installed tree stays allowed, also when it is already nested
  * in another TRM package.
@@ -96,6 +151,15 @@ export const checkInstallDevclass: Step<InstallWorkflowContext> = {
                 if (nested) {
                     throw new Error(`ABAP package ${devclass} contains package ${subpackage} of installed TRM package "${nested}": choose a package outside of it.`);
                 }
+            }
+        }
+
+        //4- reject $TMP and existing install packages that are not empty
+        const ownDevclasses = await getOwnDevclasses(context);
+        for (const devclass of installDevclasses) {
+            const valid = await checkExistingDevclass(context, devclass, ownDevclasses, installDevclasses);
+            if (valid !== true) {
+                throw new Error(valid);
             }
         }
     }

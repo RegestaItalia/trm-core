@@ -169,7 +169,8 @@ export type InstallActionInputInstallData = {
         allowDowngrade?: boolean;
 
         /**
-         * Skip the safety check for repository objects that would be overwritten. Defaults to `false`.
+         * Skip the safety check for repository objects that would be overwritten, and for install packages that
+         * already exist with other content (`$TMP` is refused anyway). Defaults to `false`.
          */
         noExistingObjects?: boolean;
 
@@ -200,6 +201,14 @@ export type InstallActionInputInstallData = {
          * Explicit publisher-to-target package mappings. Ignored when `keepOriginal` is `true`.
          */
         replacements?: InstallPackageReplacements[];
+
+        /**
+         * Name the subpackages after the root package, for releases with manifest `prefix`: only the root package
+         * is asked (or taken from `replacements`), the others become its name + the rest of their original name.
+         * When unset the user is asked; without prompts (`noInquirer`) the default answer is used: yes, unless
+         * `replacements` are provided or the installed packages don't follow the prefix. Ignored when `keepOriginal` is `true`.
+         */
+        followPrefix?: boolean;
 
         /**
          * Do not register the package namespace on the target system. When unset and the namespace
