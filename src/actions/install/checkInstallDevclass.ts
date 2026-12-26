@@ -1,7 +1,7 @@
 import { Step } from "@simonegaffurini/sammarksworkflow";
 import { InstallWorkflowContext } from ".";
 import { Logger } from "trm-commons";
-import { DEVCLASS } from "../../client";
+import { DEVCLASS, TADIR } from "../../client";
 import { SystemConnector } from "../../systemConnector";
 import { flattenDevclasses } from "./addNamespace";
 import { getOwningInstallation } from "../commons/utils";
@@ -25,7 +25,7 @@ async function getOwnDevclasses(context: InstallWorkflowContext): Promise<Set<DE
 /**
  * Checks that an install package doesn't already hold something else: an uninstall or an update would delete it
  * with the TRM package. An empty package (e.g. created in advance) can be used. With `checks.noExistingObjects`
- * a package that isn't empty is only a warning; `$TMP` is never allowed.
+ * a package that isn't empty is taken over (see {@link warnExtraObjects}); `$TMP` is never allowed.
  *
  * @param releaseDevclasses Every install package of the release, `undefined` while they are being chosen:
  * subpackages can't be judged yet.
@@ -54,13 +54,48 @@ async function checkExistingDevclass(context: InstallWorkflowContext, devclass: 
         return true;
     }
     if (context.rawInput.installData.checks?.noExistingObjects) {
-        //the prompt validates while typing: only the final choice is logged
-        if (releaseDevclasses) {
-            Logger.warning(`ABAP package ${devclass} already exists on target system and is not empty (${content}).`, { important: true });
-        }
+        Logger.log(`ABAP package ${devclass} already exists on target system and is not empty (${content}): taken over`, true);
         return true;
     }
     return `ABAP package ${devclass} already exists and is not empty (${content}): choose another package, or install without object check (expert mode).`;
+}
+
+/**
+ * Warns about what the SAP packages taken over (`checks.noExistingObjects`) hold and the release doesn't ship. This
+ * install doesn't overwrite nor delete it, but it's now in the SAP packages of the installation: the next update or
+ * the uninstall deletes it (see planInstalledPackageCleanup). The summary of the install repeats it.
+ */
+async function warnExtraObjects(context: InstallWorkflowContext, installDevclasses: DEVCLASS[], ownDevclasses: Set<DEVCLASS>): Promise<void> {
+    if (!context.rawInput.installData.checks?.noExistingObjects || context.runtime.isTrmServer || context.runtime.isTrmRest) {
+        return;
+    }
+    const key = (o: Pick<TADIR, 'pgmid' | 'object' | 'objName'>) => [o.pgmid, o.object, o.objName].map(v => v.trim().toUpperCase()).join(' ');
+    const shipped = new Set((context.runtime.transports?.tadir?.binaries?.entries?.tadir || []).map(key));
+    const devclasses = new Set<DEVCLASS>();
+    for (const devclass of installDevclasses) {
+        if (!ownDevclasses.has(devclass) && await SystemConnector.getDevclass(devclass)) {
+            (await getTree(devclass)).map(o => o.trim().toUpperCase()).filter(o => !ownDevclasses.has(o)).forEach(o => devclasses.add(o));
+        }
+    }
+    const extra = new Map<string, DEVCLASS>();
+    for (const devclass of devclasses) {
+        if (!installDevclasses.includes(devclass)) {
+            extra.set(`R3TR DEVC ${devclass}`, devclass);
+        }
+        for (const object of await SystemConnector.getDevclassObjects(devclass, false)) {
+            //generated objects (e.g. the SQL views of a CDS) come and go with the object that generates them
+            if (!['DEVC', 'NSPC'].includes(object.object.trim().toUpperCase()) && (object.genflag || '').trim().toUpperCase() !== 'X' && !shipped.has(key(object))) {
+                extra.set(key(object), devclass);
+            }
+        }
+    }
+    if (extra.size === 0) {
+        return;
+    }
+    const packages = [...new Set(extra.values())].join(', ');
+    const message = `${extra.size} existing ${extra.size === 1 ? 'object' : 'objects'} in ABAP ${packages.includes(',') ? 'packages' : 'package'} ${packages} ${extra.size === 1 ? "isn't" : "aren't"} part of "${context.rawInput.packageData.name}". This install keeps ${extra.size === 1 ? 'it' : 'them'}, but the next update or the uninstall will delete ${extra.size === 1 ? 'it' : 'them'}: move ${extra.size === 1 ? 'it' : 'them'} to another ABAP package to avoid it.`;
+    context.runtime.extraObjectsWarning = message;
+    Logger.warning(`${message}\n${[...extra].map(([object, devclass]) => `${object} (${devclass})`).join('\n')}`, { important: true });
 }
 
 /**
@@ -97,6 +132,8 @@ export async function validateInstallDevclass(context: InstallWorkflowContext, d
  * 3- reject existing install packages that contain another TRM package
  *
  * 4- reject $TMP and existing install packages that are not empty
+ *
+ * 5- when they are taken over, warn about the objects they hold that aren't part of the release
  *
  * On update, the package's own installed tree stays allowed, also when it is already nested
  * in another TRM package.
@@ -162,5 +199,8 @@ export const checkInstallDevclass: Step<InstallWorkflowContext> = {
                 throw new Error(valid);
             }
         }
+
+        //5- when they are taken over, warn about the objects they hold that aren't part of the release
+        await warnExtraObjects(context, installDevclasses, ownDevclasses);
     }
 }

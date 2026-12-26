@@ -170,7 +170,8 @@ export type InstallActionInputInstallData = {
 
         /**
          * Skip the safety check for repository objects that would be overwritten, and for install packages that
-         * already exist with other content (`$TMP` is refused anyway). Defaults to `false`.
+         * already exist with other content (`$TMP` is refused anyway): what the release doesn't ship is kept, with a
+         * warning, but the next update or the uninstall deletes it. Defaults to `false`.
          */
         noExistingObjects?: boolean;
 
@@ -358,6 +359,8 @@ type WorkflowRuntime = {
     cleanupKeptLocal?: TADIR[],
     /** Changes left to do by hand, listed in the summary (see addManualStep). */
     manualSteps?: string[],
+    /** Objects of taken over SAP packages that aren't part of the release, repeated in the summary (see check-install-devclass). */
+    extraObjectsWarning?: string,
     /** Post activities that failed: they don't fail the install, the summary lists them (see executePostActivities). */
     failedPostActivities?: string[]
 }
@@ -638,6 +641,7 @@ function logInstallSummary(context: InstallWorkflowContext, succeeded: boolean, 
         imported: succeeded ? [transports.devc?.instance, transports.tadir?.instance, transports.lang?.instance, ...(transports.cust || []).map(cust => cust.instance)] : [],
         deletions: succeeded ? [context.runtime.deletions?.tadir, context.runtime.deletions?.cust] : [],
         manualSteps: succeeded ? context.runtime.manualSteps : undefined,
+        extraObjectsWarning: succeeded ? context.runtime.extraObjectsWarning : undefined,
         failedPostActivities: succeeded ? context.runtime.failedPostActivities : undefined,
         landscape: succeeded ? {
             transport: context.output?.transport,

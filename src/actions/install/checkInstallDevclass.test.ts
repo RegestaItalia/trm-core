@@ -33,6 +33,7 @@ function context(installDevclasses: Record<string, string>, systemPackages: any[
     return {
         rawInput: {
             contextData: { systemPackages },
+            packageData: { name: 'pkg' },
             installData: {
                 installDevclass: {
                     replacements: Object.entries(installDevclasses).map(([originalDevclass, installDevclass]) => ({ originalDevclass, installDevclass }))
@@ -188,7 +189,42 @@ describe('existing install packages', () => {
         ctx.rawInput.installData.checks = { noExistingObjects: true };
         await expect(checkInstallDevclass.run(ctx)).resolves.toBeUndefined();
         expect(warning).toHaveBeenCalledTimes(1);
+        const message = warning.mock.calls[0][0];
+        expect(message).toContain('1 existing object in ABAP package ZFREE isn\'t part of "pkg"');
+        expect(message).toContain('the next update or the uninstall will delete it');
+        expect(message).toContain('R3TR CLAS ZCL_LOCAL (ZFREE)');
+        expect(message).toContain(ctx.runtime.extraObjectsWarning);
+        //the prompt validates while typing: no warning
         expect(await validateInstallDevclass(ctx, 'ZFREE')).toBe(true);
+        expect(warning).toHaveBeenCalledTimes(1);
+    });
+
+    test('objects the release overwrites, and generated ones, are not extra objects', async () => {
+        const ctx = context(target, []);
+        ctx.rawInput.installData.checks = { noExistingObjects: true };
+        ctx.runtime.transports = { tadir: { binaries: { entries: { tadir: [{ pgmid: 'R3TR', object: 'CLAS', objName: 'ZCL_LOCAL', devclass: 'ZORIG' }] } } } };
+        (SystemConnector.getDevclassObjects as jest.Mock).mockImplementation(async (devclass: string) =>
+            [devc(devclass), clas(devclass), { pgmid: 'R3TR', object: 'VIEW', objName: 'ZGEN', devclass, genflag: 'X' }]);
+        await expect(checkInstallDevclass.run(ctx)).resolves.toBeUndefined();
+        expect(warning).not.toHaveBeenCalled();
+        expect(ctx.runtime.extraObjectsWarning).toBeUndefined();
+    });
+
+    test('subpackages that are not part of the release are extra too, with their objects', async () => {
+        const ctx = context({ ZORIG: 'ZPARENT', ZORIG_SUB: 'ZNEW' }, []);
+        ctx.rawInput.installData.checks = { noExistingObjects: true };
+        (SystemConnector.getDevclassObjects as jest.Mock).mockImplementation(async (devclass: string) => devclass === 'ZC' ? [devc(devclass), clas(devclass)] : []);
+        await expect(checkInstallDevclass.run(ctx)).resolves.toBeUndefined();
+        expect(warning.mock.calls[0][0]).toContain('2 existing objects');
+        expect(warning.mock.calls[0][0]).toContain('R3TR DEVC ZC (ZC)\nR3TR CLAS ZCL_LOCAL (ZC)');
+    });
+
+    test('the packages of the installation being updated are not taken over: no warning', async () => {
+        const update = trmPackage('self', 'ZB');
+        const ctx = context({ ZORIG: 'ZB', ZORIG_SUB: 'ZB_SUB' }, [update], update);
+        ctx.rawInput.installData.checks = { noExistingObjects: true };
+        await expect(checkInstallDevclass.run(ctx)).resolves.toBeUndefined();
+        expect(warning).not.toHaveBeenCalled();
     });
 
     test('$TMP is always refused, also without object check', async () => {

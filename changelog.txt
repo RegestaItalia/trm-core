@@ -16,7 +16,7 @@ Unreleased
 + publish: before the manifest is generated TRM asks whether to review or edit it, as JSON. Unknown properties and invalid values are dropped; name, version, registry, visibility, namespace, distFolder and prefix can only be reviewed
 + manifest preferTemporary: set by the publisher editing the manifest, and carried over from the previous release. When true, the first install proposes temporary ($) SAP packages; without prompts they are used, unless package replacements or the original names are requested
 + DotAbapGit.getFolderLogic
-! install: a target SAP package that already exists and isn't empty (objects, or subpackages that aren't part of the release) is refused, unless it belongs to the installation being updated (was: it was used, and an uninstall could delete its content). checks.noExistingObjects makes it a warning. trm-server and trm-rest are not checked
+! install: a target SAP package that already exists and isn't empty (objects, or subpackages that aren't part of the release) is refused, unless it belongs to the installation being updated (was: it was used, and an uninstall could delete its content). With checks.noExistingObjects it's used: the objects in it that aren't part of the release are kept, and listed in a warning, repeated in the summary, as the next update or the uninstall deletes them. trm-server and trm-rest are not checked
 ! install: $TMP can't be used as target SAP package
 ! publish: .abapgit.xml is read also when the abapGit serialization of the package fails
 
