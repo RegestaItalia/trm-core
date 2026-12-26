@@ -8,7 +8,7 @@ Legend
 + : added
 - : removed
 
-Unreleased
+2026-12-26 v11.6.1
 -------------------
 + manifest prefix: mirrors the folder logic of .abapgit.xml, read at publish. true when it's PREFIX, false when it's another one, missing without a repository. If the packages don't follow the declared PREFIX (each name starts with the name of its parent package), a warning is shown and the value isn't set
 + install: for a prefix package TRM asks whether to follow the prefix logic. Then only the root package is asked, the others become its name + the rest of their original name. Default yes; no when package replacements are provided or the installed packages don't follow the prefix. Without prompts the default is used. If the packages of the release don't follow the prefix, a warning is shown and every package is asked as before
