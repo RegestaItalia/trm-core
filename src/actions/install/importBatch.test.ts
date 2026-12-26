@@ -1433,14 +1433,87 @@ describe('importBatch rollback checkpoint', () => {
             await prepareBackup.run(context);
             await importBatch.run(context);
 
+            // Z_LOCAL is in a local package: it's staged to be exported, and backed up like the others
+            const staging = context.revert.stagingPackages[0];
             expect(backupTransport.addObjects).toHaveBeenCalledWith([
                 { pgmid: 'R3TR', object: 'TABL', objName: 'Z_EXISTING_TABLE' },
-                { pgmid: 'R3TR', object: 'DEVC', objName: 'ZROOT' }
+                { pgmid: 'R3TR', object: 'DEVC', objName: 'ZROOT' },
+                { pgmid: 'R3TR', object: 'PROG', objName: 'Z_LOCAL' },
+                { pgmid: 'R3TR', object: 'DEVC', objName: staging }
             ], false);
+            expect(SystemConnector.tadirInterface).toHaveBeenCalledWith(expect.objectContaining({ objName: 'Z_LOCAL', devclass: staging }));
             expect(events.indexOf('backup.release')).toBeLessThan(events.indexOf('importMultiple'));
             expect(context.revert.backup.tadir.binaries.trkorr).toBe('DEVK9BKP');
             expect(context.revert.existingObjectsTadir).toEqual(existingTadir);
-            expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('Z_LOCAL'), { important: true });
+            // only the definition of the local package can't be exported
+            const warnings = (Logger.warning as unknown as jest.Mock).mock.calls.map(call => call[0]).filter(message => message.includes("can't be backed up"));
+            expect(warnings).toEqual([expect.stringContaining('$LOCAL')]);
+        });
+
+        describe('with the live package of Z_LOCAL', () => {
+            let localDevclass: string;
+            let packages: Set<string>;
+            let context: any;
+
+            beforeEach(() => {
+                localDevclass = '$LOCAL';
+                packages = new Set(['$LOCAL', 'ZROOT', 'ZCUSTOMER']);
+                (SystemConnector.createPackage as jest.Mock).mockImplementation(async (data: any) => {
+                    await fail('createPackage');
+                    packages.add(data.devclass);
+                });
+                (SystemConnector.getDevclass as jest.Mock).mockImplementation(async (devclass: string) => packages.has(devclass) ? { devclass } : undefined);
+                (SystemConnector.tadirInterface as jest.Mock).mockImplementation(async (object: any) => {
+                    if (object.objName === 'Z_LOCAL') {
+                        localDevclass = object.devclass;
+                        await fail(object.devclass.startsWith('ZTRM_DELE_') ? 'stage' : 'unstage');
+                    }
+                });
+                (SystemConnector.getExistingObjects as jest.Mock).mockImplementation(async (objects: any[]) => existingTadir
+                    .filter(existing => objects.some(object => object.object === existing.object && object.objName === existing.objName))
+                    .map(existing => existing.objName === 'Z_LOCAL' ? { ...existing, devclass: localDevclass } : existing));
+                (SystemConnector as any).getDevclassObjects = jest.fn(async (devclass: string) =>
+                    localDevclass === devclass ? [{ pgmid: 'R3TR', object: 'PROG', objName: 'Z_LOCAL', devclass }] : []);
+                context = makeExistingContext();
+            });
+
+            afterEach(() => {
+                (SystemConnector.createPackage as jest.Mock).mockReset();
+                (SystemConnector.tadirInterface as jest.Mock).mockReset();
+                (SystemConnector.getDevclass as jest.Mock).mockReset().mockResolvedValue(undefined);
+                delete (SystemConnector as any).getDevclassObjects;
+            });
+
+            const failLater = { name: 'later-failure', run: async () => { throw new Error('failure after importBatch'); } };
+
+            test('a rollback restores the backup, assigns Z_LOCAL back to its local package, then deletes the staging package', async () => {
+                await expect(execute('test', [prepareBackup, importBatch, failLater], context)).rejects.toThrow('failure after importBatch');
+
+                expect(events).toContain('stage');
+                expect(localDevclass).toBe('$LOCAL');
+                expect(events.indexOf('backup.import.live')).toBeGreaterThan(events.indexOf('importMultiple'));
+                expect(events.indexOf('unstage')).toBeGreaterThan(events.indexOf('backup.import.live'));
+                const deleted = cleanupTransport.addObjects.mock.calls.map((call: any) => call[0]);
+                expect(deleted[deleted.length - 1]).toEqual([{ pgmid: 'R3TR', object: 'DEVC', objName: context.revert.stagingPackages[0] }]);
+            });
+
+            test.each(['createPackage', 'stage', 'backup.createToc', 'backup.release', 'backup.download'])(
+                'a failure at %s stops before the import and leaves Z_LOCAL in its local package', async point => {
+                    failurePoint = point;
+
+                    await expect(execute('test', [prepareBackup, importBatch], context)).rejects.toThrow();
+
+                    expect(Transport.importMultiple).not.toHaveBeenCalled();
+                    expect(localDevclass).toBe('$LOCAL');
+                });
+
+            test('a backup that fails to restore still assigns Z_LOCAL back to its local package', async () => {
+                failurePoint = 'backup.import.live';
+
+                await expect(execute('test', [prepareBackup, importBatch, failLater], context)).rejects.toThrow('failure after importBatch');
+
+                expect(localDevclass).toBe('$LOCAL');
+            });
         });
 
         test('rollback keeps existing objects out of the cleanup and restores them after it', async () => {

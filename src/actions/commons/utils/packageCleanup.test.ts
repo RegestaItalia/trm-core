@@ -588,6 +588,94 @@ describe('backupInstalledPackage', () => {
     });
 });
 
+describe('backupInstalledPackage of objects a first install overwrites', () => {
+    const labels = { packageName: 'pkg', version: '2.0.0' };
+
+    function firstInstall() {
+        const ctx = context([]);
+        ctx.runtime.update = undefined;
+        ctx.runtime.package = { data: { manifest: { version: '2.0.0' } } };
+        return ctx;
+    }
+
+    afterEach(() => {
+        (SystemConnector.createPackage as jest.Mock).mockReset();
+    });
+
+    test('objects of local and transportable packages are all backed up: only the local ones are staged', async () => {
+        const tadir = new MockTransport('TSTKBKP1');
+        (Transport.createToc as jest.Mock).mockResolvedValueOnce(tadir);
+        const ctx = firstInstall();
+
+        await backupInstalledPackage(ctx, undefined, [obj('PROG', 'ZLOCAL', '$ROOT'), obj('CLAS', 'ZTMP', '$TMP'), obj('PROG', 'ZOTHER', 'ZCUSTOMER')] as any, labels);
+
+        expect(ctx.revert.stagingPackages).toHaveLength(1);
+        const staging = ctx.revert.stagingPackages[0];
+        expect(keys(tadir.addObjects.mock.calls[0][0])).toEqual(['CLAS ZTMP', `DEVC ${staging}`, 'PROG ZLOCAL', 'PROG ZOTHER']);
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalledWith(expect.objectContaining({ objName: 'ZOTHER' }));
+        expect(ctx.revert.cleanupOriginalTadir.map((o: any) => `${o.objName} ${o.devclass}`)).toEqual(['ZLOCAL $ROOT', 'ZTMP $TMP']);
+        expect(Logger.warning).not.toHaveBeenCalled();
+    });
+
+    test('an upgrade of a transportable installation stages the overwritten local objects, not the installed ones', async () => {
+        const tadir = new MockTransport('TSTKBKP1');
+        (Transport.createToc as jest.Mock).mockResolvedValueOnce(tadir);
+        const ctx = context([]);
+
+        await backupInstalledPackage(ctx, plan(), [obj('PROG', 'ZLOCAL', '$TMP')] as any, labels);
+
+        expect(ctx.revert.cleanupOriginalTadir.map((o: any) => o.objName)).toEqual(['ZLOCAL']);
+        expect(keys(tadir.addObjects.mock.calls[0][0])).toEqual([`DEVC ${ctx.revert.stagingPackages[0]}`, 'PROG ZKEEP', 'PROG ZLOCAL', 'PROG ZOLD']);
+    });
+
+    test('without a staging package the install goes on with one warning, and still backs up the other objects', async () => {
+        const tadir = new MockTransport('TSTKBKP1');
+        (Transport.createToc as jest.Mock).mockResolvedValueOnce(tadir);
+        (SystemConnector.createPackage as jest.Mock).mockRejectedValue(unsupported());
+        const ctx = firstInstall();
+
+        await backupInstalledPackage(ctx, undefined, [obj('PROG', 'ZA', '$ROOT'), obj('PROG', 'ZB', '$ROOT'), obj('PROG', 'ZOTHER', 'ZCUSTOMER')] as any, labels);
+
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+        expect(keys(tadir.addObjects.mock.calls[0][0])).toEqual(['PROG ZOTHER']);
+        expect(Logger.warning).toHaveBeenCalledTimes(1);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('2 existing objects in local SAP packages $ROOT'), { important: true });
+    });
+
+    describe('on a system without a routed transport layer', () => {
+        const readTable = SystemConnector.readTable as jest.Mock;
+        const defaultRead = readTable.getMockImplementation();
+        beforeEach(() => readTable.mockImplementation(async (table: string) => table === 'TCEVERS' ? [{ version: '0001' }] : []));
+        afterEach(() => readTable.mockImplementation(defaultRead));
+
+        test('a first install goes on and says what can\'t be restored', async () => {
+            const ctx = firstInstall();
+
+            await backupInstalledPackage(ctx, undefined, [obj('PROG', 'ZLOCAL', '$ROOT')] as any, labels);
+
+            expect(SystemConnector.createPackage).not.toHaveBeenCalled();
+            expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+            expect(Transport.createToc).not.toHaveBeenCalled();
+            expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('has a consolidation route'), { important: true });
+            expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('1 existing objects in local SAP packages $ROOT'), { important: true });
+        });
+
+        test('the cleanup of a local installation still stops', async () => {
+            system({ $ROOT: [obj('PROG', 'ZOLD')] });
+
+            await expect(backupInstalledPackage(context([]), plan({ needsStaging: true }), [], labels)).rejects.toThrow('has a consolidation route');
+        });
+    });
+
+    test('a transport configuration that can\'t be read stops before anything is moved', async () => {
+        (SystemConnector.readTable as jest.Mock).mockRejectedValueOnce(new Error('connection lost'));
+
+        await expect(backupInstalledPackage(firstInstall(), undefined, [obj('PROG', 'ZLOCAL', '$ROOT')] as any, labels)).rejects.toThrow('connection lost');
+
+        expect(SystemConnector.tadirInterface).not.toHaveBeenCalled();
+    });
+});
+
 describe('backupInstalledPackage when the SAP package API is unsupported', () => {
     afterEach(() => {
         (SystemConnector.createPackage as jest.Mock).mockReset();
@@ -707,7 +795,7 @@ describe('backupInstalledPackage when the SAP package API is unsupported', () =>
 
         expect(ctx.runtime.manualSteps).toBeUndefined();
         expect(Transport.createToc).not.toHaveBeenCalled();
-        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('R3TR PROG ZSHARED (temporary SAP package $ROOT) can\'t be backed up'), { important: true });
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('1 existing objects in local SAP packages $ROOT can\'t be backed up'), { important: true });
     });
 
     test('an uninstall asks before keeping local objects, and stops before anything is moved when declined', async () => {
@@ -1004,6 +1092,17 @@ describe('deleteCleanupStagingPackages', () => {
         expect(toc.addObjects).toHaveBeenCalledWith([{ pgmid: 'R3TR', object: 'DEVC', objName: STAGING }], false);
         expect(deletion.import).toHaveBeenLastCalledWith(false);
         expect(SystemConnector.deleteTmsTransport).toHaveBeenCalledWith('TSTKDEL1', 'TST');
+    });
+
+    test('a first install, without an installed release, deletes it too', async () => {
+        const { ctx, deletion } = staged(generated());
+        ctx.runtime.update = undefined;
+        ctx.runtime.package = { data: { manifest: { version: '2.0.0' } } };
+
+        await deleteCleanupStagingPackages(ctx);
+
+        expect(Transport.createToc).toHaveBeenCalledWith({ text: '@X1@TRM (DELE) pkg 2.0.0', target: 'TST' });
+        expect(deletion.import).toHaveBeenLastCalledWith(false);
     });
 
     test('a transport tp refuses to take out of the queue after its import is not a failure', async () => {
