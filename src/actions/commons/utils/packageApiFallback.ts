@@ -107,6 +107,16 @@ export class StagingUnavailableError extends Error {
     }
 }
 
+/** No transport layer can export objects of local (`$`) packages: the system has no active or routed transport configuration. */
+export class StagingLayerUnavailableError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'StagingLayerUnavailableError';
+
+        Object.setPrototypeOf(this, new.target.prototype);
+    }
+}
+
 /**
  * Records a change the action couldn't make because the SAP package API is unsupported: it's listed,
  * once, in the summary of a successful action.

@@ -8,6 +8,10 @@ Legend
 + : added
 - : removed
 
+Unreleased
+-------------------
+! install: existing objects overwritten by a first install are backed up also when they are in local ($) packages (e.g. installed with abapGit): they are staged in a transportable package, and a rollback restores them in their original package (was: a warning for each object, and a rollback kept the imported version). If they can't be staged the install goes on, with a single warning
+
 2026-12-20 v11.6.0
 -------------------
 + artifact: optional LICENSE and NOTICE files, to redistribute a project with its original license text (plain text, up to 1 MB each)
