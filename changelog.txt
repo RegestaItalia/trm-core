@@ -8,6 +8,18 @@ Legend
 + : added
 - : removed
 
+Unreleased
+-------------------
++ manifest prefix: mirrors the folder logic of .abapgit.xml, read at publish. true when it's PREFIX, false when it's another one, missing without a repository. If the packages don't follow the declared PREFIX (each name starts with the name of its parent package), a warning is shown and the value isn't set
++ install: for a prefix package TRM asks whether to follow the prefix logic. Then only the root package is asked, the others become its name + the rest of their original name. Default yes; no when package replacements are provided or the installed packages don't follow the prefix. Without prompts the default is used. If the packages of the release don't follow the prefix, a warning is shown and every package is asked as before
++ install installData.installDevclass.followPrefix: answers the question above, also without prompts
++ publish: before the manifest is generated TRM asks whether to review or edit it, as JSON. Unknown properties and invalid values are dropped; name, version, registry, visibility, namespace, distFolder and prefix can only be reviewed
++ manifest preferTemporary: set by the publisher editing the manifest, and carried over from the previous release. When true, the first install proposes temporary ($) SAP packages; without prompts they are used, unless package replacements or the original names are requested
++ DotAbapGit.getFolderLogic
+! install: a target SAP package that already exists and isn't empty (objects, or subpackages that aren't part of the release) is refused, unless it belongs to the installation being updated (was: it was used, and an uninstall could delete its content). With checks.noExistingObjects it's used: the objects in it that aren't part of the release are kept, and listed in a warning, repeated in the summary, as the next update or the uninstall deletes them. trm-server and trm-rest are not checked
+! install: $TMP can't be used as target SAP package
+! publish: .abapgit.xml is read also when the abapGit serialization of the package fails
+
 2026-12-20 v11.6.0
 -------------------
 + artifact: optional LICENSE and NOTICE files, to redistribute a project with its original license text (plain text, up to 1 MB each)

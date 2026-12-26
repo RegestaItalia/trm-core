@@ -169,7 +169,9 @@ export type InstallActionInputInstallData = {
         allowDowngrade?: boolean;
 
         /**
-         * Skip the safety check for repository objects that would be overwritten. Defaults to `false`.
+         * Skip the safety check for repository objects that would be overwritten, and for install packages that
+         * already exist with other content (`$TMP` is refused anyway): what the release doesn't ship is kept, with a
+         * warning, but the next update or the uninstall deletes it. Defaults to `false`.
          */
         noExistingObjects?: boolean;
 
@@ -200,6 +202,14 @@ export type InstallActionInputInstallData = {
          * Explicit publisher-to-target package mappings. Ignored when `keepOriginal` is `true`.
          */
         replacements?: InstallPackageReplacements[];
+
+        /**
+         * Name the subpackages after the root package, for releases with manifest `prefix`: only the root package
+         * is asked (or taken from `replacements`), the others become its name + the rest of their original name.
+         * When unset the user is asked; without prompts (`noInquirer`) the default answer is used: yes, unless
+         * `replacements` are provided or the installed packages don't follow the prefix. Ignored when `keepOriginal` is `true`.
+         */
+        followPrefix?: boolean;
 
         /**
          * Do not register the package namespace on the target system. When unset and the namespace
@@ -349,6 +359,8 @@ type WorkflowRuntime = {
     cleanupKeptLocal?: TADIR[],
     /** Changes left to do by hand, listed in the summary (see addManualStep). */
     manualSteps?: string[],
+    /** Objects of taken over SAP packages that aren't part of the release, repeated in the summary (see check-install-devclass). */
+    extraObjectsWarning?: string,
     /** Post activities that failed: they don't fail the install, the summary lists them (see executePostActivities). */
     failedPostActivities?: string[]
 }
@@ -629,6 +641,7 @@ function logInstallSummary(context: InstallWorkflowContext, succeeded: boolean, 
         imported: succeeded ? [transports.devc?.instance, transports.tadir?.instance, transports.lang?.instance, ...(transports.cust || []).map(cust => cust.instance)] : [],
         deletions: succeeded ? [context.runtime.deletions?.tadir, context.runtime.deletions?.cust] : [],
         manualSteps: succeeded ? context.runtime.manualSteps : undefined,
+        extraObjectsWarning: succeeded ? context.runtime.extraObjectsWarning : undefined,
         failedPostActivities: succeeded ? context.runtime.failedPostActivities : undefined,
         landscape: succeeded ? {
             transport: context.output?.transport,

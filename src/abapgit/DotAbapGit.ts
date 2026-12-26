@@ -10,7 +10,9 @@ export class DotAbapGit {
                 _text: string
             }
         },
-        FOLDER_LOGIC?: any,
+        FOLDER_LOGIC?: {
+            _text?: string
+        },
         IGNORE?: {
             item: {
                 _text: string
@@ -48,6 +50,11 @@ export class DotAbapGit {
 
     public getStartingFolder(): string {
         return this._dotAbapgit.STARTING_FOLDER ? this._dotAbapgit.STARTING_FOLDER.item._text : null;
+    }
+
+    /** Folder logic of the repository: `PREFIX`, `FULL` or `MIXED`. As in abapGit, it's `PREFIX` when not specified. */
+    public getFolderLogic(): string {
+        return (this._dotAbapgit.FOLDER_LOGIC?._text || '').trim().toUpperCase() || 'PREFIX';
     }
 
 }
