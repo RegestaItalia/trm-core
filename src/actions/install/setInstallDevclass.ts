@@ -106,7 +106,7 @@ async function _isFollowPrefix(context: InstallWorkflowContext, originalDevclass
     return (await Inquirer.prompt({
         type: 'confirm',
         name: 'followPrefix',
-        message: `SAP packages share the prefix "${originalRoot}". Do you want to install following prefix logic?`,
+        message: `SAP packages share the same root. Do you want to install following prefix logic?`,
         default: defaultValue
     })).followPrefix;
 }
