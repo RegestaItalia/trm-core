@@ -29,6 +29,29 @@ function getManifestAuthor(sAuthor: string) {
     return author;
 }
 
+/** Every manifest property, in the order they are written. */
+export const MANIFEST_KEYS = [
+    "name",
+    "version",
+    "registry",
+    "private",
+    "description",
+    "backwardsCompatible",
+    "distFolder",
+    "namespace",
+    "prefix",
+    "preferTemporary",
+    "website",
+    "git",
+    "license",
+    "authors",
+    "keywords",
+    "dependencies",
+    "engines",
+    "sapEntries",
+    "postActivities"
+] satisfies readonly (keyof TrmManifest & string)[];
+
 export class Manifest {
     constructor(private _manifest: TrmManifest, private _filePath?: string) {
     }
@@ -53,30 +76,11 @@ export class Manifest {
     }
 
     public getJSON(ignoredKeys: string[] = []): string {
-        const KEYS_ORDER = [
-            "name",
-            "version",
-            "registry",
-            "private",
-            "description",
-            "backwardsCompatible",
-            "distFolder",
-            "namespace",
-            "website",
-            "git",
-            "license",
-            "authors",
-            "keywords",
-            "dependencies",
-            "engines",
-            "sapEntries",
-            "postActivities"
-        ] satisfies readonly (keyof TrmManifest & string)[];
         var obj = this.get();
         ignoredKeys.forEach(k => {
             delete obj[k];
         })
-        return jsonStringifyWithKeyOrder(obj, KEYS_ORDER, 2);
+        return jsonStringifyWithKeyOrder(obj, MANIFEST_KEYS, 2);
     }
 
     public getAbapXml(): string {
@@ -355,6 +359,12 @@ export class Manifest {
         }
         manifestClone.private = manifestClone.private ? true : false;
         manifestClone.backwardsCompatible = manifestClone.backwardsCompatible ? true : false;
+        if (typeof manifestClone.prefix !== 'boolean') {
+            delete manifestClone.prefix;
+        }
+        if (typeof manifestClone.preferTemporary !== 'boolean') {
+            delete manifestClone.preferTemporary;
+        }
         if (manifestClone.git) {
             try {
                 manifestClone.git = normalizeUrl(manifestClone.git);

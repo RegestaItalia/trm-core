@@ -3,7 +3,7 @@ import { PublishWorkflowContext } from ".";
 import { Logger, Inquirer } from "trm-commons";
 import { validate as validateEmail } from "email-validator";
 import { PUBLIC_RESERVED_KEYWORD, RegistryType } from "../../registry";
-import { Manifest, PostActivity, PostActivityParameter, TrmManifestAuthor, TrmManifestPostActivity, TrmManifestDependency, validateEngines, validateSapEntries } from "../../manifest";
+import { Manifest, MANIFEST_KEYS, PostActivity, PostActivityParameter, TrmManifest, TrmManifestAuthor, TrmManifestPostActivity, TrmManifestDependency, validateEngines, validateSapEntries } from "../../manifest";
 import { ENGINES_TEMPLATE, getSystemEngines, withTrmEngines } from "./getSystemEngines";
 import { ENGINES_UI_COLUMNS, EnginesUiSection, enginesToUiRows, uiRowsToEngines, validateEnginesUiSection } from "./enginesUi";
 import { LOCAL_RESERVED_KEYWORD } from "../../registry/FileSystem";
@@ -95,6 +95,109 @@ async function getPostActivitiesMissingParameters(postActivities: TrmManifestPos
 }
 
 /**
+ * Refuses the values a release can't have, then normalizes the manifest: other invalid values are dropped.
+ */
+function validateManifest(context: PublishWorkflowContext, manifest: TrmManifest): TrmManifest {
+    for (const dependency of (manifest.dependencies || [])) {
+        if (!Manifest.isValidDependencyRange(dependency?.version)) {
+            throw new Error(`Invalid version range "${dependency?.version ?? ''}" for dependency "${dependency?.name ?? ''}".`);
+        }
+    }
+    //prompts validate strictly, but non-interactive, copied and unedited engines are not prompted:
+    //unknown keys or properties would be published and never enforced
+    if (manifest.engines && typeof manifest.engines === 'object' && Object.keys(manifest.engines).length > 0) {
+        const enginesErrors = validateEngines(manifest.engines, { strict: true });
+        if (enginesErrors.length > 0) {
+            throw new Error(`Invalid engines declaration: ${enginesErrors[0]}`);
+        }
+    }
+    const normalized = Manifest.normalize(manifest);
+    //prompts already check the limits, but non-interactive and copied values are not prompted
+    for (const field of Object.keys(PUBLIC_REGISTRY_LIMITS) as (keyof typeof PUBLIC_REGISTRY_LIMITS)[]) {
+        const check = checkPublicRegistryLimit(context, field, normalized[field]);
+        if (check !== true) {
+            throw new Error(`Invalid manifest ${field} for the public registry: ${check}.`);
+        }
+    }
+    return normalized;
+}
+
+//already validated against the registry and the system, or derived from them: they can only be reviewed
+const READ_ONLY_KEYS = ['name', 'version', 'registry', 'private', 'distFolder', 'namespace', 'prefix'] as const satisfies readonly (keyof TrmManifest)[];
+
+/** Parses the edited manifest: properties that don't exist are dropped, read-only ones keep their value. */
+async function parseReviewedManifest(context: PublishWorkflowContext, input: string): Promise<{ manifest: TrmManifest, readOnlyChanges: string[] }> {
+    const current = context.runtime.manifest;
+    let edited: any;
+    try {
+        edited = JSON.parse(input);
+    } catch (e) {
+        throw new Error('Invalid JSON');
+    }
+    if (typeof edited !== 'object' || edited === null || Array.isArray(edited)) {
+        throw new Error('Invalid object');
+    }
+    const manifest = validateManifest(context, {
+        ..._.omit(_.pick(edited, MANIFEST_KEYS), READ_ONLY_KEYS),
+        ..._.pick(current, READ_ONLY_KEYS)
+    } as TrmManifest);
+    //the same checks of the post activities prompt
+    if (manifest.postActivities && !_.isEqual(manifest.postActivities, current.postActivities)) {
+        for (const name of _.uniq(manifest.postActivities.map(o => o.name))) {
+            if (!(await PostActivity.exists(name))) {
+                throw new Error(`Post activity class "${name}" does not exist`);
+            }
+        }
+        const [invalid] = await getPostActivitiesMissingParameters(manifest.postActivities);
+        if (invalid) {
+            throw new Error(`Post activity ${invalid.name}: mandatory ${invalid.missing.length === 1 ? 'parameter' : 'parameters'} ${invalid.missing.join(', ')} not filled`);
+        }
+    }
+    return {
+        manifest,
+        readOnlyChanges: READ_ONLY_KEYS.filter(key => !_.isEqual(edited[key], current[key]))
+    };
+}
+
+/** Lets the publisher review the whole manifest and edit it, technical properties without a prompt included. */
+async function reviewManifest(context: PublishWorkflowContext): Promise<void> {
+    const inq = await Inquirer.prompt([{
+        message: `Do you want to review or edit the manifest?`,
+        type: 'confirm',
+        name: 'reviewManifest',
+        default: false
+    }, {
+        message: 'Edit manifest',
+        type: 'editor',
+        name: 'manifest',
+        postfix: '.json',
+        when: (hash) => {
+            return hash.reviewManifest
+        },
+        default: new Manifest(context.runtime.manifest).getJSON(),
+        validate: async (input) => {
+            try {
+                await parseReviewedManifest(context, input);
+                return true;
+            } catch (e) {
+                return e instanceof Error ? e.message : String(e);
+            }
+        }
+    }]);
+    if (!inq.manifest) {
+        return;
+    }
+    const { manifest, readOnlyChanges } = await parseReviewedManifest(context, inq.manifest);
+    if (readOnlyChanges.length > 0) {
+        Logger.warning(`Manifest ${readOnlyChanges.join(', ')} can't be edited: the original ${readOnlyChanges.length === 1 ? 'value is' : 'values are'} kept.`);
+    }
+    if (!_.isEqual(manifest, context.runtime.manifest)) {
+        Logger.log(`Manifest was manually changed: before -> ${JSON.stringify(context.runtime.manifest)}, after -> ${JSON.stringify(manifest)}`, true);
+        context.runtime.manifest = manifest;
+    }
+}
+
+/**
  * Workflow step that merges, collects, normalizes, and serializes release manifest values.
  * 
  * 1- check if previous release manifest values should be copied
@@ -111,9 +214,11 @@ async function getPostActivitiesMissingParameters(postActivities: TrmManifestPos
  * 
  * 7- normalize manifest values
  * 
- * 8- transform into xml
+ * 8- review/edit the manifest
  * 
- * 9- generate trm package
+ * 9- transform into xml
+ * 
+ * 10- generate trm package
  * 
 */
 export const setManifestValues: Step<PublishWorkflowContext> = {
@@ -129,6 +234,7 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
                 context.runtime.manifest.license ||= latestManifest.license;
                 context.runtime.manifest.website ||= latestManifest.website;
                 context.runtime.manifest.engines ||= latestManifest.engines;
+                context.runtime.manifest.preferTemporary ??= latestManifest.preferTemporary;
 
                 //merging input authors with latest release authors
                 if (context.runtime.manifest.authors) {
@@ -706,6 +812,14 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
             }
         }
 
+        //7- normalize manifest values
+        context.runtime.manifest = validateManifest(context, context.runtime.manifest);
+
+        //8- review/edit the manifest
+        if (!context.rawInput.contextData.noInquirer) {
+            await reviewManifest(context);
+        }
+
         //post activities run on the target system after import: a class not shipped by this package,
         //its dependencies or trm-server makes the install fail there
         if (Array.isArray(context.runtime.manifest.postActivities) && context.runtime.manifest.postActivities.length > 0) {
@@ -715,33 +829,10 @@ export const setManifestValues: Step<PublishWorkflowContext> = {
             });
         }
 
-        //7- normalize manifest values
-        for (const dependency of (context.runtime.manifest.dependencies || [])) {
-            if (!Manifest.isValidDependencyRange(dependency?.version)) {
-                throw new Error(`Invalid version range "${dependency?.version ?? ''}" for dependency "${dependency?.name ?? ''}".`);
-            }
-        }
-        //prompts validate strictly, but non-interactive, copied and unedited engines are not prompted:
-        //unknown keys or properties would be published and never enforced
-        if (context.runtime.manifest.engines && typeof context.runtime.manifest.engines === 'object' && Object.keys(context.runtime.manifest.engines).length > 0) {
-            const enginesErrors = validateEngines(context.runtime.manifest.engines, { strict: true });
-            if (enginesErrors.length > 0) {
-                throw new Error(`Invalid engines declaration: ${enginesErrors[0]}`);
-            }
-        }
-        context.runtime.manifest = Manifest.normalize(context.runtime.manifest);
-        //prompts already check the limits, but non-interactive and copied values are not prompted
-        for (const field of Object.keys(PUBLIC_REGISTRY_LIMITS) as (keyof typeof PUBLIC_REGISTRY_LIMITS)[]) {
-            const check = checkPublicRegistryLimit(context, field, context.runtime.manifest[field]);
-            if (check !== true) {
-                throw new Error(`Invalid manifest ${field} for the public registry: ${check}.`);
-            }
-        }
-
-        //8- transform into xml
+        //9- transform into xml
         context.runtime.manifestXml = new Manifest(context.runtime.manifest).getAbapXml();
 
-        //9- generate trm package
+        //10- generate trm package
         context.output.trmPackage = new TrmPackage(context.runtime.manifest.name, context.rawInput.packageData.registry, new Manifest(context.runtime.manifest));
     }
 }

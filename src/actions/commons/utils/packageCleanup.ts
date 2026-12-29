@@ -23,7 +23,7 @@ import { addObjectsResiliently } from "./transportObjects";
 import { lacksTrmBackendApis, TrmBackendApis } from "./trmBackend";
 import { continueWithoutCustomizing } from "./clientTransports";
 import { withPackageRequestCleanup } from "./packageRequests";
-import { addManualStep, isPackageApiUnsupported, isRfcCommunicationFailure, isStagingPackageUnavailable, logPackageApiUnsupported, StagingUnavailableError } from "./packageApiFallback";
+import { addManualStep, isPackageApiUnsupported, isRfcCommunicationFailure, isStagingPackageUnavailable, logPackageApiUnsupported, StagingLayerUnavailableError, StagingUnavailableError } from "./packageApiFallback";
 
 type CleanupObject = Pick<E071, 'pgmid' | 'object' | 'objName'>;
 
@@ -90,8 +90,10 @@ export interface PackageCleanupContext {
         }
     },
     runtime?: {
-        /** Installed release whose objects are removed. */
-        update: TrmPackage,
+        /** Installed release whose objects are removed. Not set on a first install, which only backs up what it overwrites. */
+        update?: TrmPackage,
+        /** Incoming release, when installing. */
+        package?: { data: { manifest: { version: string } } },
         /** Install package mappings recorded for the installed release. */
         previousInstallPackages: InstallPackageReplacements[],
         /** Transports recorded for the installed release; its customizing comes from the `CUST` ones. */
@@ -416,8 +418,10 @@ export async function deleteTemporaryCleanupPackages(
  * queue would create it again.
  */
 async function deleteStagedObject(context: PackageCleanupContext, object: CleanupObject): Promise<void> {
+    // a first install has no installed release: its backup staged objects that weren't installed with TRM
+    const version = context.runtime.update?.manifest.get().version || context.runtime.package?.data.manifest.version;
     const transport = await Transport.createToc({
-        text: trmTransportDescription(context.rawInput.packageData.name, context.runtime.update.manifest.get().version, 'DELE'),
+        text: trmTransportDescription(context.rawInput.packageData.name, version, 'DELE'),
         target: SystemConnector.getDest()
     });
     try {
@@ -700,13 +704,15 @@ async function isProducerNamespace(namespace: string): Promise<boolean> {
  * Transport layer of the staging packages: they are exported in transports of copies to the system's own
  * queue, so the layer needs a consolidation route out of the system, or CTS treats their objects as local.
  * The system default layer when it's routed, otherwise the first routed layer.
+ *
+ * Throws {@link StagingLayerUnavailableError} when no layer is routed.
  */
 export async function getStagingTransportLayer(): Promise<string> {
     const system = SystemConnector.getDest();
     const versions: { version: string }[] = await SystemConnector.readTable('TCEVERS', [{ fieldName: 'VERSION' }], `ACTIVE EQ 'A'`);
     const version = versions[0]?.version;
     if (!version) {
-        throw new Error(`Transport configuration of ${system} has no active version: configure it in STMS to stage local objects.`);
+        throw new StagingLayerUnavailableError(`Transport configuration of ${system} has no active version: configure it in STMS to stage local objects.`);
     }
     const routes: { translayer: string }[] = await SystemConnector.readTable('TCERELE', [{ fieldName: 'TRANSLAYER' }], `VERSION EQ '${version}' AND INTSYS EQ '${system.replace(/'/g, "''")}'`);
     const routedLayers = [...new Set(routes.map(route => normalize(route.translayer || '')).filter(Boolean))].sort();
@@ -720,7 +726,7 @@ export async function getStagingTransportLayer(): Promise<string> {
         return defaultLayer;
     }
     if (routedLayers.length === 0) {
-        throw new Error(`No transport layer of ${system} has a consolidation route: configure one in STMS to stage local objects.`);
+        throw new StagingLayerUnavailableError(`No transport layer of ${system} has a consolidation route: configure one in STMS to stage local objects.`);
     }
     Logger.log(`Default transport layer ${defaultLayer || '-'} has no consolidation route, staging packages use ${routedLayers[0]}`, true);
     return routedLayers[0];
@@ -734,7 +740,7 @@ async function importStagingNamespace(context: Pick<PackageCleanupContext, 'reve
     if (await SystemConnector.getNamespace(namespace)) {
         return;
     }
-    const manifestNamespace = context.runtime.update.manifest.get().namespace;
+    const manifestNamespace = context.runtime.update?.manifest.get().namespace;
     if (!manifestNamespace?.replicense || normalize(manifestNamespace.ns || '') !== normalize(namespace)) {
         throw new Error(`Namespace ${namespace} doesn't exist in ${SystemConnector.getDest()} and its repair license is unknown: add it in SE03 to delete the objects of the local installation.`);
     }
@@ -1246,8 +1252,9 @@ async function keepLocalObjects(context: PackageCleanupContext, plan: CleanupPla
     if (leftovers.length > 0) {
         addManualStep(context, `${leftovers.length} objects of ${labels.packageName} ${labels.version} were kept in local SAP packages ${packages}: they can't be backed up, so they aren't deleted. Delete them in SE80 if needed.`);
     }
-    for (const object of kept.filter(object => !preview.has(objectKey(object)))) {
-        Logger.warning(`${object.pgmid} ${object.object} ${object.objName} (temporary SAP package ${object.devclass}) can't be backed up: a rollback keeps its imported version.`, { important: true });
+    const overwritten = kept.filter(object => !preview.has(objectKey(object)));
+    if (overwritten.length > 0) {
+        Logger.warning(`${overwritten.length} existing objects in local SAP packages ${packages} can't be backed up: a rollback keeps their imported version.`, { important: true });
     }
 }
 
@@ -1256,9 +1263,11 @@ async function keepLocalObjects(context: PackageCleanupContext, plan: CleanupPla
  * release overwrites), in released transports of copies kept in the import queue: `@X1@TRM (BKP)` for the
  * objects and one for the installed customizing, both `@X1@TRM (BKP)`. A rollback re-imports them.
  *
- * Objects of a temporary (`$`) installation are first assigned to transportable staging packages, deleted
- * with them (see {@link getStagingPackage}). When the SAP package API can't create them, the objects stay in
- * their local packages, neither backed up nor deleted (see {@link keepLocalObjects}).
+ * Objects in local (`$`) packages, of a temporary installation or overwritten by the import, are first assigned
+ * to transportable staging packages, deleted with them (see {@link getStagingPackage}). The import assigns the
+ * overwritten ones to the packages of the release. When the SAP package API can't create the staging packages,
+ * the objects stay in their local packages, neither backed up nor deleted (see {@link keepLocalObjects}).
+ * So do overwritten objects on a system without a routed transport layer.
  */
 export async function backupInstalledPackage(context: PackageCleanupContext, plan: CleanupPlan | undefined, overwrittenObjects: TADIR[], labels: { packageName: string, version: string, logTemporaryFolder?: string }, options: {
     /** Ask before keeping local objects (an uninstall leaves them on the system). */
@@ -1270,24 +1279,43 @@ export async function backupInstalledPackage(context: PackageCleanupContext, pla
         ...overwrittenObjects.map(object => ({ pgmid: object.pgmid, object: object.object, objName: object.objName }))
     ].map(object => [objectKey(object), object]));
     // Objects of local (`$`) packages can't be exported: stage them, by namespace, in transportable packages.
-    const localObjects = plan?.needsStaging ? Array.from(objects.values()).filter(object => normalize(object.pgmid) === 'R3TR' && !isDevclass(object) && !isNamespace(object)) : [];
-    if (localObjects.length > 0) {
-        const existingObjects = (await SystemConnector.getExistingObjects(localObjects.map(object => ({
+    const canBeStaged = (object: CleanupObject) => normalize(object.pgmid) === 'R3TR' && !isDevclass(object) && !isNamespace(object);
+    const isLocal = (object: TADIR) => normalize(object.devclass || '').startsWith('$');
+    let localObjects: TADIR[];
+    if (plan?.needsStaging) {
+        const stageable = Array.from(objects.values()).filter(canBeStaged);
+        localObjects = stageable.length > 0 ? (await SystemConnector.getExistingObjects(stageable.map(object => ({
             pgmid: object.pgmid, object: object.object, objName: object.objName, devclass: ''
-        })))).filter(object => normalize(object.devclass || '').startsWith('$'));
+        })))).filter(isLocal) : [];
+    } else {
+        // Not a temporary installation: only what the import overwrites, and so assigns to its own packages, is moved
+        localObjects = overwrittenObjects.filter(object => canBeStaged(object) && isLocal(object));
+    }
+    if (localObjects.length > 0) {
         // Staged by namespace: a namespace package keeps a valid assignment, a customer package is assigned at low level.
         const stagingGroups = new Map<string, TADIR[]>();
-        for (const object of existingObjects) {
+        for (const object of localObjects) {
             const namespace = getCustomNamespace(object.objName) || '';
             stagingGroups.set(namespace, [...(stagingGroups.get(namespace) || []), object]);
         }
         // Resolved before anything is moved: without a routed layer the objects stay where they are.
-        const transportLayer = stagingGroups.size > 0 ? await getStagingTransportLayer() : undefined;
+        let transportLayer: string | undefined;
+        const kept: TADIR[] = [];
+        try {
+            transportLayer = await getStagingTransportLayer();
+        } catch (error) {
+            // An installation can't be removed without its backup; an import can go on, saying what can't be restored
+            if (plan?.needsStaging || !(error instanceof StagingLayerUnavailableError)) {
+                throw error;
+            }
+            Logger.warning(error.message, { important: true });
+            kept.push(...localObjects);
+            stagingGroups.clear();
+        }
         const staging = new Map<string, string>();
         // Every staging package is resolved before any object is moved: a failure never leaves objects half-staged.
         const resolved: { staged: TADIR[], stagingDevclass: string }[] = [];
         const keptNamespaces = new Set<string>();
-        const kept: TADIR[] = [];
         for (const [namespace, staged] of stagingGroups) {
             try {
                 resolved.push({ staged, stagingDevclass: await getStagingPackage(context, staging, namespace, transportLayer) });

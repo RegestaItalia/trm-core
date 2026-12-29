@@ -47,6 +47,15 @@ describe('logActionSummary', () => {
         expect(warning).toHaveBeenCalledWith('Complete manually (the SAP package API is unsupported on DEV):\n- Set the superpackage of SAP package ZSUB to ZROOT in SE21.', { important: true });
     });
 
+    test('objects a later action will delete are repeated as a warning', () => {
+        jest.spyOn(Logger, 'info').mockImplementation(() => undefined as never);
+        const warning = jest.spyOn(Logger, 'warning').mockImplementation(() => undefined as never);
+
+        logActionSummary({ outcome: 'pkg 1.0.0 installed on DEV.', extraObjectsWarning: '1 existing object' });
+
+        expect(warning).toHaveBeenCalledWith('1 existing object', { important: true });
+    });
+
     test('failed post activities are listed as a warning', () => {
         jest.spyOn(Logger, 'info').mockImplementation(() => undefined as never);
         const warning = jest.spyOn(Logger, 'warning').mockImplementation(() => undefined as never);

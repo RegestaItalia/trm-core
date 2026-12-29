@@ -7,6 +7,7 @@ export * from "./parsePackageName";
 export * from "./validateOrganizationName";
 export * from "./PackageHierarchy";
 export * from "./getPackageHierarchy";
+export * from "./packagePrefix";
 export * from "./getParentFromHierarchy";
 export * from "./getPackageNamespace";
 export * from "./getPackagesNamespace";

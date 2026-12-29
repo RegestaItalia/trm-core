@@ -14,6 +14,8 @@ export type ActionSummary = {
     revert?: PackageCleanupRevert,
     /** Changes left to do by hand: the SAP package API is unsupported on this release (see addManualStep). */
     manualSteps?: string[],
+    /** Objects not part of the package left in its SAP packages, which a later action deletes. */
+    extraObjectsWarning?: string,
     /** Post activities that failed without failing the install: run them again by hand. */
     failedPostActivities?: string[]
 };
@@ -48,6 +50,9 @@ export function logActionSummary(summary: ActionSummary): void {
         Logger.info(lines.join('\n'));
         if (summary.manualSteps?.length > 0) {
             Logger.warning(`Complete manually (the SAP package API is unsupported on ${SystemConnector.getDest()}):\n${summary.manualSteps.map(step => `- ${step}`).join('\n')}`, { important: true });
+        }
+        if (summary.extraObjectsWarning) {
+            Logger.warning(summary.extraObjectsWarning, { important: true });
         }
         if (summary.failedPostActivities?.length > 0) {
             Logger.warning(`Post activities failed, the package is installed: complete them manually on ${SystemConnector.getDest()}:\n${summary.failedPostActivities.map(failure => `- ${failure}`).join('\n')}`, { important: true });

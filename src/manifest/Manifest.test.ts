@@ -130,3 +130,17 @@ describe('Manifest.isValidDependencyRange', () => {
         expect(Manifest.isValidDependencyRange(range)).toBe(expected);
     });
 });
+
+describe.each(['prefix', 'preferTemporary'] as const)('Manifest %s', property => {
+    test.each([true, false, undefined])('%s is kept in the json but not in the abap xml', value => {
+        const original = new Manifest(manifest({ [property]: value }));
+        expect(JSON.parse(original.getJSON())[property]).toBe(value);
+        const abapXml = original.getAbapXml();
+        expect(abapXml).not.toMatch(/prefix|temporary/i);
+        expect(Manifest.fromAbapXml(abapXml).get()).not.toHaveProperty(property);
+    });
+
+    test('a value that is not a boolean is dropped', () => {
+        expect(Manifest.normalize(manifest({ [property]: 'true' as any }))).not.toHaveProperty(property);
+    });
+});

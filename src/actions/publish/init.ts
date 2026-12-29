@@ -1,7 +1,8 @@
 import { Step } from "@simonegaffurini/sammarksworkflow";
 import { PublishWorkflowContext } from ".";
 import { Logger, Inquirer } from "trm-commons";
-import { getPackagesNamespace, parsePackageName } from "../../commons";
+import { findPrefixViolation, getPackageHierarchy, getPackagesNamespace, parsePackageName } from "../../commons";
+import { TDEVC } from "../../client";
 import { TrmPackage } from "../../trmPackage";
 import { clean, inc, parse, prerelease, rcompare, valid } from "semver";
 import { SystemConnector } from "../../systemConnector";
@@ -115,6 +116,31 @@ function getHighestPrerelease(versions: string[], baseVersion: string, identifie
 }
 
 /**
+ * Mirrors the folder logic of .abapgit.xml in the manifest. It comes from the ABAP package only: never keep a caller
+ * value. Without .abapgit.xml, or when the packages don't follow the declared PREFIX, the manifest has no value.
+ */
+async function setManifestPrefix(context: PublishWorkflowContext): Promise<void> {
+    delete context.runtime.manifest.prefix;
+    if (!context.runtime.abapGit.dotAbapGit) {
+        return;
+    }
+    const folderLogic = context.runtime.abapGit.dotAbapGit.getFolderLogic();
+    Logger.log(`.abapgit.xml folder logic: ${folderLogic}`, true);
+    if (folderLogic !== 'PREFIX') {
+        context.runtime.manifest.prefix = false;
+        return;
+    }
+    const devclass = context.rawInput.packageData.devclass;
+    const subpackages = (await SystemConnector.getSubpackages(devclass)).filter(o => o.devclass !== devclass);
+    const violation = findPrefixViolation(getPackageHierarchy([{ devclass, parentcl: '' } as TDEVC, ...subpackages]));
+    if (violation) {
+        Logger.warning(`.abapgit.xml declares folder logic PREFIX, but ABAP package "${violation.devclass}" is not prefixed by its parent "${violation.parentcl}": the release won't be marked as prefix.`, { important: true });
+        return;
+    }
+    context.runtime.manifest.prefix = true;
+}
+
+/**
  * Workflow step that validates release metadata and reads the source ABAP package.
  * 
  * 1- fill context data
@@ -137,9 +163,11 @@ function getHighestPrerelease(versions: string[], baseVersion: string, identifie
  * 
  * 10- remove gitignore objects (if abapgit installed)
  * 
- * 11- check for locks
+ * 11- set manifest prefix (if abapgit installed)
  * 
- * 12- check/set system target
+ * 12- check for locks
+ * 
+ * 13- check/set system target
  * 
 */
 export const init: Step<PublishWorkflowContext> = {
@@ -432,7 +460,7 @@ export const init: Step<PublishWorkflowContext> = {
         }
 
         //9- read abapGit object paths (if abapgit installed)
-        //abapGit is only used to honour the .abapgit.xml ignore list: the serialized source is never packed into the artifact
+        //abapGit is only used to honour .abapgit.xml (ignore list, folder logic): the serialized source is never packed into the artifact
         //unfortunately, the source has to be serialized to figure out the objects path, and eventually ignore gitignored objects
         //so it's mandatory to do this before checking for locks :(
         try {
@@ -443,12 +471,12 @@ export const init: Step<PublishWorkflowContext> = {
         }
 
         //10- remove gitignore objects (if abapgit installed)
+        try {
+            context.runtime.abapGit.dotAbapGit = await DotAbapGit.fromDevclass(context.rawInput.packageData.devclass);
+        } catch {
+            Logger.log(`.abapgit.xml not found`, true);
+        }
         if (context.runtime.abapGit.object.length > 0) {
-            try {
-                context.runtime.abapGit.dotAbapGit = await DotAbapGit.fromDevclass(context.rawInput.packageData.devclass);
-            } catch {
-                Logger.log(`.abapgit.xml not found`, true);
-            }
             if (context.runtime.abapGit.dotAbapGit) {
                 const ignoredPatterns = context.runtime.abapGit.dotAbapGit.getIgnoredFiles();
                 context.runtime.sapPackage.objects.forEach(o => {
@@ -478,7 +506,13 @@ export const init: Step<PublishWorkflowContext> = {
             throw new Error(`ABAP package "${context.rawInput.packageData.devclass}" doesn't contain any object!`);
         }
 
-        //11- check for locks
+        //only set by editing the manifest (or carried over from the previous release): never keep a caller value
+        delete context.runtime.manifest.preferTemporary;
+
+        //11- set manifest prefix (if abapgit installed)
+        await setManifestPrefix(context);
+
+        //12- check for locks
         //finally, with excluded objects from gitignore, we can check for locks before continuing
         const locks = await SystemConnector.getObjectsLocks(context.runtime.sapPackage.objects.map(o => {
             return {
