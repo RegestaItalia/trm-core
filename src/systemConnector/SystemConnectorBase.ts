@@ -510,17 +510,8 @@ export abstract class SystemConnectorBase implements ISystemConnectorBase {
   }
 
   public async getPackageIntegrity(oPackage: TrmPackage): Promise<string> {
-    const packageName = oPackage.packageName;
-    const registryEndpoint = registryKey(oPackage.registry);
-    const aIntegrity: { integrity: string }[] = await this.readTable('ZTRM_INTEGRITY',
-      [{ fieldName: 'INTEGRITY' }],
-      `PACKAGE_NAME EQ '${packageName}' AND PACKAGE_REGISTRY EQ '${registryEndpoint}'`
-    );
-    if (aIntegrity.length === 1) {
-      return aIntegrity[0].integrity;
-    } else {
-      return ''; //avoid returning undefined
-    }
+    const packageData = await this.getTrmPackageData(oPackage.packageName, registryKey(oPackage.registry));
+    return packageData?.integrity || ''; //avoid returning undefined
   }
 
   public async getFunctionModule(func: string): Promise<struct.TFDIR> {

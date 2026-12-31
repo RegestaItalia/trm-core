@@ -1,6 +1,6 @@
 {
   "name": "trm-core",
-  "version": "11.6.1",
+  "version": "11.6.2",
   "description": "TRM (Transport Request Manager) Core",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -52,7 +52,7 @@
     "get-stack-trace": "^3.1.1",
     "lodash": "^4.17.21",
     "luxon": "^3.7.2",
-    "minimatch": "^11.0.4",
+    "minimatch": "^11.0.31",
     "node-cache": "^5.1.2",
     "object-keys-normalizer": "^1.0.1",
     "opener": "^1.5.2",
@@ -93,7 +93,7 @@
       "js-yaml": "^4.1.1"
     },
     "deepmerge": "4.1.2",
-    "glob": "^14.0.3",
+    "glob": "^15.0.20",
     "minimatch": "$minimatch",
     "plist": "^5.0.1"
   },
