@@ -1,4 +1,6 @@
 import { SystemConnectorBase } from '.';
+import { RegistryType } from '../registry';
+import { TrmPackage } from '../trmPackage';
 
 function connector(getInstalledPackagesBackend: jest.Mock) {
     const instance = Object.create(SystemConnectorBase.prototype);
@@ -59,5 +61,34 @@ describe('SystemConnectorBase TRM package data read', () => {
         const read = jest.fn().mockRejectedValue(new Error('backend unavailable'));
 
         await expect(connector(read).getTrmPackageData('pkg', 'public')).rejects.toThrow('backend unavailable');
+    });
+});
+
+describe('SystemConnectorBase TRM package integrity read', () => {
+    const trmPackage = (registryType: RegistryType, endpoint: string) => ({
+        packageName: 'pkg',
+        registry: { getRegistryType: () => registryType, endpoint }
+    }) as unknown as TrmPackage;
+
+    test('returns the integrity stored for the package and its registry', async () => {
+        const read = jest.fn().mockResolvedValue([
+            { ...backendRow('pkg', 'https://other.example'), integrity: 'other-sha' },
+            backendRow('pkg', 'public')
+        ]);
+
+        expect(await connector(read).getPackageIntegrity(trmPackage(RegistryType.PUBLIC, 'https://www.trmregistry.com/registry'))).toBe('sha');
+        expect(read).toHaveBeenCalledWith({ name: 'pkg', registry: 'public' });
+    });
+
+    test('returns an empty string when no row is stored', async () => {
+        const read = jest.fn().mockResolvedValue([]);
+
+        expect(await connector(read).getPackageIntegrity(trmPackage(RegistryType.PUBLIC, 'public'))).toBe('');
+    });
+
+    test('propagates read errors instead of reporting a missing integrity', async () => {
+        const read = jest.fn().mockRejectedValue(new Error('backend unavailable'));
+
+        await expect(connector(read).getPackageIntegrity(trmPackage(RegistryType.PUBLIC, 'public'))).rejects.toThrow('backend unavailable');
     });
 });

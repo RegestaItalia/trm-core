@@ -8,6 +8,11 @@ Legend
 + : added
 - : removed
 
+2026-12-31 v11.6.2
+-------------------
+* lockfile: generating a lockfile reads the package integrity from trm-server (was: it was read from table ZTRM_INTEGRITY of the old backend, and failed with "Table ZTRM_INTEGRITY does not exist in the database")
+! minimatch 11.0.31 (security fixes)
+
 2026-12-26 v11.6.1
 -------------------
 + manifest prefix: mirrors the folder logic of .abapgit.xml, read at publish. true when it's PREFIX, false when it's another one, missing without a repository. If the packages don't follow the declared PREFIX (each name starts with the name of its parent package), a warning is shown and the value isn't set
