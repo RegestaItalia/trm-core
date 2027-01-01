@@ -8,6 +8,10 @@ Legend
 + : added
 - : removed
 
+2027-01-01 v11.6.3
+-------------------
+! trm-commons 5.8.1
+
 2026-12-31 v11.6.2
 -------------------
 * lockfile: generating a lockfile reads the package integrity from trm-server (was: it was read from table ZTRM_INTEGRITY of the old backend, and failed with "Table ZTRM_INTEGRITY does not exist in the database")
