@@ -1,21 +1,25 @@
 import { Inquirer, Logger } from 'trm-commons';
+import { RegistryType } from '../../registry';
 import { LICENSE_FILE_MAX_BYTES } from '../../trmPackage';
 import { setLicenseFiles } from './setLicenseFiles';
 
 describe('publish setLicenseFiles', () => {
     let prompt: jest.SpyInstance;
     let downloadArtifact: jest.Mock;
+    /** Reads the target file of a local export: it isn't a previous release. */
+    let downloadTarget: jest.Mock;
 
-    function context(options: { license?: string, previous?: any, publishData?: any, prompts?: boolean } = {}) {
+    function context(options: { license?: string, previous?: any, publishData?: any, prompts?: boolean, local?: boolean } = {}) {
+        const registry = { getRegistryType: () => RegistryType.PUBLIC, downloadArtifact };
         return {
             rawInput: {
                 contextData: { noInquirer: !options.prompts },
                 publishData: { keepLatestReleaseManifestValues: true, ...options.publishData },
-                packageData: { name: 'pkg', registry: { downloadArtifact } }
+                packageData: { name: 'pkg', registry: options.local ? { getRegistryType: () => RegistryType.LOCAL, downloadArtifact: downloadTarget } : registry }
             },
             runtime: {
                 manifest: { name: 'pkg', version: '1.1.0', license: options.license },
-                previous: { data: options.previous ? { manifest: { name: 'pkg', version: '1.0.0', ...options.previous } } : undefined }
+                previous: { data: options.previous ? { manifest: { name: 'pkg', version: '1.0.0', ...options.previous } } : undefined, registry: options.previous ? registry : undefined }
             }
         } as any;
     }
@@ -32,6 +36,7 @@ describe('publish setLicenseFiles', () => {
         ['log', 'loading', 'info', 'warning', 'error'].forEach(m => jest.spyOn(Logger, m as any).mockImplementation(() => undefined as never));
         jest.spyOn(Inquirer, 'isUi').mockReturnValue(false);
         prompt = jest.spyOn(Inquirer, 'prompt').mockRejectedValue(new Error('unexpected prompt'));
+        downloadTarget = jest.fn().mockRejectedValue(new Error('ENOENT'));
         downloadArtifact = jest.fn(async () => ({ getLicense: () => 'previous license', getNotice: () => null }));
     });
 
@@ -111,6 +116,22 @@ describe('publish setLicenseFiles', () => {
         downloadArtifact.mockRejectedValue(new Error('timeout'));
         await expect(setLicenseFiles.run(context({ license: 'MIT', previous: { license: 'MIT' } })))
             .rejects.toThrow('Couldn\'t read the license files of release 1.0.0: timeout');
+    });
+
+    test('a local export reads the files from the registry of the installed release, not from the target file', async () => {
+        const ctx = context({ local: true, license: 'MIT', previous: { license: 'MIT' } });
+        await setLicenseFiles.run(ctx);
+        expect(downloadTarget).not.toHaveBeenCalled();
+        expect(downloadArtifact).toHaveBeenCalledWith('pkg', '1.0.0');
+        expect(ctx.rawInput.publishData.licenseText).toBe('previous license');
+    });
+
+    test('a local export goes on with a warning when the registry cannot be read', async () => {
+        downloadArtifact.mockRejectedValue(new Error('offline'));
+        const ctx = context({ local: true, license: 'MIT', previous: { license: 'MIT' } });
+        await setLicenseFiles.run(ctx);
+        expect(Logger.warning).toHaveBeenCalledWith(expect.stringContaining('release 1.0.0: offline'), { important: true });
+        expect(ctx.rawInput.publishData.licenseText).toBeUndefined();
     });
 
     test.each([

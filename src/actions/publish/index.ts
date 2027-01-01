@@ -210,7 +210,9 @@ type WorkflowRuntime = {
      * the release installed on the system when it's published on the registry, otherwise the latest one.
      */
     previous: {
-        data: Package
+        data: Package,
+        /** Registry the previous release is published on: not the target one when exporting to a local file. */
+        registry?: AbstractRegistry
     },
     sapPackage: {
         objects: TADIR[],

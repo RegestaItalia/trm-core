@@ -330,6 +330,7 @@ export const init: Step<PublishWorkflowContext> = {
             }
         }
         context.runtime.previous.data = isLocal ? context.runtime.latest.data : await getPreviousRelease(context);
+        context.runtime.previous.registry = isLocal ? installedPublicPackage?.registry : context.rawInput.packageData.registry;
         if (context.runtime.latest.data) {
             if (!context.runtime.latest.data.dist_tags.latest) {
                 throw new Error(`Package has no latest distribution tag assigned! Unable to locate latest release.`);
