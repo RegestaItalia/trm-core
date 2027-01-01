@@ -85,7 +85,7 @@ export const setLicenseFiles: Step<PublishWorkflowContext> = {
             for (const file of missing) {
                 const current = publishData[file.field];
                 const inq = await Inquirer.prompt([{
-                    message: current ? `Do you want to edit the ${file.name} file of the previous release?` : `Do you want to add a ${file.name} file (${file.hint})?`,
+                    message: current ? `Do you want to change the ${file.name} file of the previous release?` : `Do you want to add a ${file.name} file (${file.hint})?`,
                     type: 'confirm',
                     name: 'edit',
                     default: false

@@ -94,6 +94,13 @@ describe('publish setLicenseFiles', () => {
         expect(ctx.rawInput.publishData.licenseText).toBe('');
     });
 
+    test('asks to change a file of the previous release, to add a missing one', async () => {
+        answer(undefined, undefined);
+        await setLicenseFiles.run(context({ prompts: true, license: 'MIT', previous: { license: 'MIT' } }));
+        expect(prompt.mock.calls[0][0][0].message).toBe('Do you want to change the LICENSE file of the previous release?');
+        expect(prompt.mock.calls[1][0][0].message).toContain('Do you want to add a NOTICE file');
+    });
+
     test('UI clients get the text in the editor widget', async () => {
         jest.spyOn(Inquirer, 'isUi').mockReturnValue(true);
         answer(undefined, undefined);
