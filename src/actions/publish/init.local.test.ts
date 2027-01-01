@@ -104,6 +104,7 @@ describe('publish version resolution', () => {
         expect(publicRegistry.getPackage).not.toHaveBeenCalled();
         expect(ctx.runtime.latest.data.manifest).toEqual(installedManifest.get());
         expect(ctx.runtime.previous.data).toBe(ctx.runtime.latest.data);
+        expect(ctx.runtime.previous.registry).toBe(publicRegistry);
         expect(ctx.rawInput.packageData.version).toBe('3.2.2');
         expect(ctx.rawInput.packageData.devclass).toBe('ZROOT');
         expect(ctx.rawInput.packageData.registry.getPackage).not.toHaveBeenCalled();
@@ -139,6 +140,7 @@ describe('publish version resolution', () => {
         expect(ctx.rawInput.packageData.registry.getPackage).toHaveBeenCalledWith('pkg', 'latest');
         expect(ctx.runtime.latest.data).toBe(existing);
         expect(ctx.runtime.previous.data).toBe(existing);
+        expect(ctx.runtime.previous.registry).toBe(ctx.rawInput.packageData.registry);
         expect(ctx.rawInput.packageData.version).toBe('3.2.2');
     });
 

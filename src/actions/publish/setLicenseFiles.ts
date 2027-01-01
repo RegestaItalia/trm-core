@@ -1,6 +1,7 @@
 import { Step } from "@simonegaffurini/sammarksworkflow";
 import { PublishWorkflowContext } from ".";
 import { Inquirer, Logger } from "trm-commons";
+import { RegistryType } from "../../registry";
 import { ARTIFACT_LICENSE_FILE, ARTIFACT_NOTICE_FILE, checkLicenseFile } from "../../trmPackage";
 
 type LicenseFile = {
@@ -33,7 +34,12 @@ async function carryOverLicenseFiles(context: PublishWorkflowContext, missing: L
         Logger.log(`License changed from "${previous.license}" to "${license}": license files of release ${previous.version} are not carried over`, true);
         return;
     }
-    const { name, registry } = context.rawInput.packageData;
+    const { name, registry: targetRegistry } = context.rawInput.packageData;
+    //exporting to a local file, the previous release is on the registry it was installed from: the target file isn't a release
+    const registry = context.runtime.previous.registry;
+    if (!registry) {
+        return;
+    }
     Logger.loading(`Reading license files of release ${previous.version}...`);
     try {
         const artifact = await registry.downloadArtifact(name, previous.version);
@@ -45,6 +51,11 @@ async function carryOverLicenseFiles(context: PublishWorkflowContext, missing: L
             }
         }
     } catch (e) {
+        if (targetRegistry.getRegistryType() === RegistryType.LOCAL) {
+            //a local export must work offline, or without access to the registry
+            Logger.warning(`Couldn't read the license files of release ${previous.version}: ${e instanceof Error ? e.message : String(e)}. If it has ${missing.map(file => file.name).join(' or ')} files, provide them again.`, { important: true });
+            return;
+        }
         //going on would publish a release without the license text of the previous one
         throw new Error(`Couldn't read the license files of release ${previous.version}: ${e instanceof Error ? e.message : String(e)}`);
     }

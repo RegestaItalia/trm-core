@@ -8,6 +8,10 @@ Legend
 + : added
 - : removed
 
+2027-01-01 v11.6.4
+-------------------
+* publish: exporting to a local file reads the LICENSE and NOTICE files to carry over from the registry of the installed release (was: they were read from the target file, and the export failed with ENOENT when it didn't exist, or took the files of the artifact being overwritten). If the registry can't be read the export goes on, with a warning
+
 2027-01-01 v11.6.3
 -------------------
 ! trm-commons 5.8.1
